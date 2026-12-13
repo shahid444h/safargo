@@ -23,7 +23,7 @@ import {
   safargoApi,
 } from '../services/api';
 import { COLORS, SHADOW } from '../theme';
-import { LiveBusTelemetry, Schedule } from '../types';
+import { LiveBusTelemetry, Review, Schedule } from '../types';
 import {
   formatDateTime,
   formatDistance,
@@ -42,7 +42,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
   initialScheduleId,
   operatorOnly = false,
 }) => {
-  const { bookings, loggedInOperator, operatorBuses, apiBaseUrl } = useApp();
+  const { bookings, loggedInOperator, operatorBuses, apiBaseUrl, refreshSync } = useApp();
 
   const mode = operatorOnly ? 'operator' : 'passenger';
   const [fleet, setFleet] = useState<LiveBusTelemetry[]>([]);
@@ -76,8 +76,12 @@ export const LiveTrackScreen: React.FC<Props> = ({
   const gpsSubRef = useRef<Location.LocationSubscription | null>(null);
 
   // Operator Trip List & Detailed Trip-Specific Check-In Roster State
-  const [operatorTab, setOperatorTab] = useState<'trips' | 'gps'>('trips');
+  const [operatorTab, setOperatorTab] = useState<'trips' | 'gps' | 'reviews'>('trips');
   const [operatorSchedules, setOperatorSchedules] = useState<Schedule[]>([]);
+  const [operatorReviews, setOperatorReviews] = useState<Review[]>([]);
+  const [reviewDrafts, setReviewDrafts] = useState<Record<string, string>>({});
+  const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
+  const [lifecycleBusyId, setLifecycleBusyId] = useState<string | null>(null);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [tripManifest, setTripManifest] = useState<
     Awaited<ReturnType<typeof safargoApi.getOperatorManifest>> | null
@@ -150,6 +154,9 @@ export const LiveTrackScreen: React.FC<Props> = ({
       if (meRes && meRes.role === 'operator') {
         if (Array.isArray(meRes.schedules)) {
           setOperatorSchedules(meRes.schedules);
+        }
+        if (Array.isArray((meRes as any).reviews)) {
+          setOperatorReviews((meRes as any).reviews);
         }
         if (Array.isArray(meRes.buses)) {
           meRes.buses.forEach((ob) => {
@@ -582,7 +589,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
                   { fontSize: 12.5, color: operatorTab === 'trips' ? '#FFFFFF' : COLORS.text },
                 ]}
               >
-                My Trips &amp; Check-In ({operatorSchedules.length})
+                My Trips ({operatorSchedules.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -608,7 +615,52 @@ export const LiveTrackScreen: React.FC<Props> = ({
                   { fontSize: 12.5, color: operatorTab === 'gps' ? '#FFFFFF' : COLORS.text },
                 ]}
               >
-                Live GPS Radar
+                Live GPS
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.broadcastBtn,
+                {
+                  flex: 1,
+                  marginTop: 0,
+                  paddingVertical: 9,
+                  backgroundColor:
+                    operatorTab === 'reviews'
+                      ? '#DC2626'
+                      : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
+                        ? '#FEF2F2'
+                        : COLORS.bg,
+                },
+              ]}
+              onPress={() => setOperatorTab('reviews')}
+            >
+              <Ionicons
+                name="star-outline"
+                size={16}
+                color={
+                  operatorTab === 'reviews'
+                    ? '#FFFFFF'
+                    : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
+                      ? '#DC2626'
+                      : COLORS.text
+                }
+              />
+              <Text
+                style={[
+                  styles.broadcastBtnText,
+                  {
+                    fontSize: 12.5,
+                    color:
+                      operatorTab === 'reviews'
+                        ? '#FFFFFF'
+                        : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
+                          ? '#DC2626'
+                          : COLORS.text,
+                  },
+                ]}
+              >
+                Reviews ({operatorReviews.filter((r) => r.requiresAttention && !r.operatorResponse).length})
               </Text>
             </TouchableOpacity>
           </View>
@@ -616,7 +668,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
           {operatorTab === 'trips' && !selectedTripId && (
             <View>
               <Text style={{ fontSize: 13, fontWeight: '800', color: COLORS.navy, marginBottom: 8 }}>
-                Select a Trip to Manage Passengers &amp; QR Check-In
+                Select a Trip to Manage Status, Passengers &amp; QR Check-In
               </Text>
               {operatorSchedules.length === 0 ? (
                 <Text style={{ fontSize: 12.5, color: COLORS.textMuted }}>
@@ -625,9 +677,21 @@ export const LiveTrackScreen: React.FC<Props> = ({
               ) : (
                 operatorSchedules.map((trip) => {
                   const isDraft = (trip as any).tripStatus === 'draft';
+                  const isCompleted =
+                    trip.status === 'completed' ||
+                    (trip as any).tripStatus === 'completed' ||
+                    (trip as any).lifecycleState === 'completed';
+                  const isCancelled =
+                    trip.status === 'cancelled' || (trip as any).tripStatus === 'cancelled';
+                  const isLive =
+                    !isCompleted &&
+                    !isCancelled &&
+                    (trip.status === 'departed' ||
+                      (trip as any).tripStatus === 'in_progress' ||
+                      (trip as any).lifecycleState === 'in_progress');
                   const bookedCnt = Math.max(0, (trip.totalSeats || 36) - (trip.availableSeats ?? 0));
                   return (
-                    <TouchableOpacity
+                    <View
                       key={trip.id}
                       style={{
                         backgroundColor: COLORS.bg,
@@ -637,43 +701,138 @@ export const LiveTrackScreen: React.FC<Props> = ({
                         borderWidth: 1,
                         borderColor: COLORS.border,
                       }}
-                      onPress={() => {
-                        setSelectedTripId(trip.id);
-                        setSelectedId(trip.id);
-                      }}
                     >
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                        <Text style={{ fontSize: 14.5, fontWeight: '800', color: COLORS.navy }}>
-                          {trip.busNumber} • {trip.busClass}
+                      <TouchableOpacity
+                        onPress={() => {
+                          setSelectedTripId(trip.id);
+                          setSelectedId(trip.id);
+                        }}
+                      >
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <Text style={{ fontSize: 14.5, fontWeight: '800', color: COLORS.navy }}>
+                            {trip.busNumber} • {trip.busClass}
+                          </Text>
+                          <View
+                            style={{
+                              paddingHorizontal: 8,
+                              paddingVertical: 3,
+                              borderRadius: 99,
+                              backgroundColor: isCancelled
+                                ? '#FEE2E2'
+                                : isCompleted
+                                  ? '#E0E7FF'
+                                  : isLive
+                                    ? '#CCFBF1'
+                                    : isDraft
+                                      ? '#FEF3C7'
+                                      : '#DCFCE7',
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 10.5,
+                                fontWeight: '800',
+                                color: isCancelled
+                                  ? '#991B1B'
+                                  : isCompleted
+                                    ? '#1E3A8A'
+                                    : isLive
+                                      ? '#0F766E'
+                                      : isDraft
+                                        ? '#92400E'
+                                        : '#166534',
+                              }}
+                            >
+                              {isCancelled
+                                ? 'CANCELLED'
+                                : isCompleted
+                                  ? 'COMPLETED'
+                                  : isLive
+                                    ? 'LIVE TRIP'
+                                    : isDraft
+                                      ? 'DRAFT'
+                                      : 'SCHEDULED'}
+                            </Text>
+                          </View>
+                        </View>
+                        <Text style={{ fontSize: 13.5, fontWeight: '700', color: COLORS.primaryDark }}>
+                          {trip.origin} → {trip.destination}
                         </Text>
-                        <View
-                          style={{
-                            paddingHorizontal: 8,
-                            paddingVertical: 3,
-                            borderRadius: 99,
-                            backgroundColor: isDraft ? '#FEF3C7' : '#DCFCE7',
-                          }}
-                        >
-                          <Text style={{ fontSize: 10.5, fontWeight: '800', color: isDraft ? '#92400E' : '#166534' }}>
-                            {isDraft ? 'DRAFT' : trip.status?.toUpperCase() || 'LIVE'}
+                        <Text style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 3 }}>
+                          {formatShortDate(trip.departureTime)} • Departs {formatTime(trip.departureTime)} • Arrives {formatTime(trip.arrivalTime)}
+                        </Text>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
+                          <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text }}>
+                            {bookedCnt} booked / {trip.totalSeats} seats
+                          </Text>
+                          <Text style={{ fontSize: 12, fontWeight: '800', color: COLORS.primary }}>
+                            Manage Passengers &amp; QR Check-In →
                           </Text>
                         </View>
-                      </View>
-                      <Text style={{ fontSize: 13.5, fontWeight: '700', color: COLORS.primaryDark }}>
-                        {trip.origin} → {trip.destination}
-                      </Text>
-                      <Text style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 3 }}>
-                        {formatShortDate(trip.departureTime)} • Departs {formatTime(trip.departureTime)}
-                      </Text>
-                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
-                        <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text }}>
-                          {bookedCnt} booked / {trip.totalSeats} seats
-                        </Text>
-                        <Text style={{ fontSize: 12, fontWeight: '800', color: COLORS.primary }}>
-                          Manage Passengers &amp; Check-In →
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
+                      </TouchableOpacity>
+
+                      {!isDraft && !isCancelled && !isCompleted && (
+                        <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: COLORS.border }}>
+                          {!isLive && (
+                            <TouchableOpacity
+                              disabled={lifecycleBusyId === trip.id}
+                              style={{
+                                flex: 1,
+                                backgroundColor: COLORS.primary,
+                                paddingVertical: 8,
+                                borderRadius: 10,
+                                alignItems: 'center',
+                              }}
+                              onPress={async () => {
+                                setLifecycleBusyId(trip.id);
+                                try {
+                                  await safargoApi.startOperatorTrip(trip.id);
+                                  await Promise.all([loadFleet(), refreshSync()]);
+                                  Alert.alert('Live Trip Started', `${trip.busNumber} is now live across customer & admin portals.`);
+                                } catch (e) {
+                                  Alert.alert('Could Not Start Trip', (e as Error).message);
+                                } finally {
+                                  setLifecycleBusyId(null);
+                                }
+                              }}
+                            >
+                              <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>
+                                Start Live Trip
+                              </Text>
+                            </TouchableOpacity>
+                          )}
+                          <TouchableOpacity
+                            disabled={lifecycleBusyId === trip.id}
+                            style={{
+                              flex: 1,
+                              backgroundColor: COLORS.navy,
+                              paddingVertical: 8,
+                              borderRadius: 10,
+                              alignItems: 'center',
+                            }}
+                            onPress={async () => {
+                              setLifecycleBusyId(trip.id);
+                              try {
+                                const res = await safargoApi.completeOperatorTrip(trip.id);
+                                await Promise.all([loadFleet(), refreshSync()]);
+                                Alert.alert(
+                                  'Trip Completed',
+                                  `${trip.busNumber} marked Completed everywhere (${res.updatedBookings} booking(s) updated & passengers prompted to rate).`
+                                );
+                              } catch (e) {
+                                Alert.alert('Could Not Complete Trip', (e as Error).message);
+                              } finally {
+                                setLifecycleBusyId(null);
+                              }
+                            }}
+                          >
+                            <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>
+                              Trip Completed
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
                   );
                 })
               )}
@@ -756,6 +915,48 @@ export const LiveTrackScreen: React.FC<Props> = ({
                     <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
                     <Text style={styles.broadcastBtnText}>Scan Passenger QR</Text>
                   </TouchableOpacity>
+
+                  {tripManifest.schedule.status !== 'completed' &&
+                    (tripManifest.schedule as any).tripStatus !== 'completed' &&
+                    tripManifest.schedule.status !== 'cancelled' && (
+                      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+                        {tripManifest.schedule.status !== 'departed' && (
+                          <TouchableOpacity
+                            style={[styles.broadcastBtn, { flex: 1, marginTop: 0, backgroundColor: COLORS.primary }]}
+                            onPress={async () => {
+                              try {
+                                await safargoApi.startOperatorTrip(tripManifest.schedule.id);
+                                await Promise.all([loadFleet(), refreshSync()]);
+                                Alert.alert('Live Trip Started', 'Trip is now live everywhere!');
+                              } catch (e) {
+                                Alert.alert('Error', (e as Error).message);
+                              }
+                            }}
+                          >
+                            <Ionicons name="radio-outline" size={18} color="#FFFFFF" />
+                            <Text style={styles.broadcastBtnText}>Live Trip</Text>
+                          </TouchableOpacity>
+                        )}
+                        <TouchableOpacity
+                          style={[styles.broadcastBtn, { flex: 1, marginTop: 0, backgroundColor: '#1E293B' }]}
+                          onPress={async () => {
+                            try {
+                              const res = await safargoApi.completeOperatorTrip(tripManifest.schedule.id);
+                              await Promise.all([loadFleet(), refreshSync()]);
+                              Alert.alert(
+                                'Trip Completed',
+                                `Updated ${res.updatedBookings} booking(s) & notified passengers to rate.`
+                              );
+                            } catch (e) {
+                              Alert.alert('Error', (e as Error).message);
+                            }
+                          }}
+                        >
+                          <Ionicons name="checkmark-done-outline" size={18} color="#FFFFFF" />
+                          <Text style={styles.broadcastBtnText}>Trip Completed</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
 
                   {/* Yet to Onboard Passengers */}
                   <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#92400E', marginBottom: 6 }}>
@@ -874,6 +1075,113 @@ export const LiveTrackScreen: React.FC<Props> = ({
                   )}
                 </View>
               ) : null}
+            </View>
+          )}
+
+          {operatorTab === 'reviews' && (
+            <View>
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: COLORS.navy, marginBottom: 8 }}>
+                Passenger Reviews &amp; 1★/2★ Escalation SLA ({operatorReviews.length})
+              </Text>
+              {operatorReviews.length === 0 ? (
+                <Text style={{ fontSize: 12.5, color: COLORS.textMuted }}>
+                  No passenger reviews submitted for your fleet yet.
+                </Text>
+              ) : (
+                operatorReviews.map((rev) => {
+                  const needsReply = Boolean(rev.requiresAttention && !rev.operatorResponse);
+                  const escalated = rev.escalationStatus === 'escalated_by_safargo' && !rev.operatorResponse;
+                  return (
+                    <View
+                      key={rev.id}
+                      style={{
+                        backgroundColor: escalated ? '#FEF2F2' : needsReply ? '#FFFBEB' : COLORS.bg,
+                        borderColor: escalated ? '#EF4444' : needsReply ? '#F59E0B' : COLORS.border,
+                        borderWidth: 1,
+                        borderRadius: 14,
+                        padding: 12,
+                        marginBottom: 10,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <Text style={{ fontWeight: '800', fontSize: 13.5, color: COLORS.navy }}>
+                          {rev.passengerName} • {'★'.repeat(rev.rating)} ({rev.rating}/5)
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 10,
+                            fontWeight: '800',
+                            color: escalated ? '#B91C1C' : needsReply ? '#92400E' : '#166534',
+                          }}
+                        >
+                          {escalated ? 'SAFARGO ESCALATED' : needsReply ? 'RESPOND ASAP' : 'RESOLVED'}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 12.5, color: COLORS.text, marginTop: 4 }}>
+                        {rev.comment || '(Star rating without comment)'}
+                      </Text>
+                      {rev.attentionReason && (
+                        <Text style={{ fontSize: 11, color: '#B45309', marginTop: 3 }}>
+                          {rev.attentionReason}
+                        </Text>
+                      )}
+                      {rev.operatorResponse ? (
+                        <View style={{ marginTop: 8, padding: 8, backgroundColor: '#DCFCE7', borderRadius: 8 }}>
+                          <Text style={{ fontSize: 12, color: '#166534', fontWeight: '700' }}>
+                            Your Reply: {rev.operatorResponse}
+                          </Text>
+                        </View>
+                      ) : (
+                        <View style={{ marginTop: 8 }}>
+                          <TextInput
+                            placeholder="Write official operator response..."
+                            value={reviewDrafts[rev.id] ?? ''}
+                            onChangeText={(txt) =>
+                              setReviewDrafts((prev) => ({ ...prev, [rev.id]: txt }))
+                            }
+                            style={{
+                              backgroundColor: '#FFFFFF',
+                              borderWidth: 1,
+                              borderColor: COLORS.border,
+                              borderRadius: 10,
+                              paddingHorizontal: 10,
+                              paddingVertical: 8,
+                              fontSize: 12.5,
+                              marginBottom: 6,
+                            }}
+                          />
+                          <TouchableOpacity
+                            disabled={reviewBusyId === rev.id}
+                            style={[styles.broadcastBtn, { marginTop: 0, paddingVertical: 8, backgroundColor: COLORS.navy }]}
+                            onPress={async () => {
+                              const msg = (reviewDrafts[rev.id] || '').trim();
+                              if (!msg) {
+                                Alert.alert('Reply Required', 'Please write your official response first.');
+                                return;
+                              }
+                              setReviewBusyId(rev.id);
+                              try {
+                                await safargoApi.respondOperatorReview(rev.id, msg);
+                                setReviewDrafts((p) => ({ ...p, [rev.id]: '' }));
+                                await loadFleet();
+                                Alert.alert('Response Sent', 'Your response has been published to the customer.');
+                              } catch (e) {
+                                Alert.alert('Error', (e as Error).message);
+                              } finally {
+                                setReviewBusyId(null);
+                              }
+                            }}
+                          >
+                            <Text style={[styles.broadcastBtnText, { fontSize: 12 }]}>
+                              {reviewBusyId === rev.id ? 'Sending...' : 'Respond ASAP'}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })
+              )}
             </View>
           )}
 

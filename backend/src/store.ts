@@ -30,6 +30,7 @@ import {
   checkTwilioVerificationCode,
   dispatchVerificationCode,
   maskTarget,
+  sendOperatorReviewEscalationEmail,
 } from './verificationMailer';
 import {
   GeoPoint,
@@ -1649,7 +1650,12 @@ export class SafarGoStore {
     this.sweepTimer = setInterval(() => {
       tryRunAsBackgroundLeader(72839109, () => {
         this.releaseExpiredHolds();
-        this.escalateUnrespondedReviews(30);
+        this.autoCompleteElapsedTrips();
+        const slaMin = Math.max(1, Number(process.env.REVIEW_ESCALATION_SLA_MINUTES) || 15);
+        const escalated = this.escalateUnrespondedReviews(slaMin);
+        if (escalated.length > 0) {
+          void this.dispatchReviewEscalationEmails(escalated);
+        }
       }).catch((err) => {
         logger.error('background_sweep_failed', { error: (err as Error).message });
       });
@@ -1967,6 +1973,7 @@ export class SafarGoStore {
 
   public computeTripLifecycleState(s: Schedule, nowMs = Date.now()): TripLifecycleState {
     if (s.status === 'cancelled' || s.tripStatus === 'cancelled') return 'cancelled';
+    if (s.status === 'completed' || s.tripStatus === 'completed') return 'completed';
     if (s.tripStatus === 'draft') return 'draft';
 
     const depMs = new Date(s.departureTime).getTime();
@@ -1976,11 +1983,27 @@ export class SafarGoStore {
     const bookedCount = (this.bookedSeatsMap[s.id] ?? []).length;
 
     if (gps && gps.progress01 >= 0.99) return 'completed';
-    if (nowMs > arrMs + 15 * 60_000) {
-      return bookedCount > 0 || hasActiveGps || s.status === 'departed' ? 'completed' : 'expired';
+    if (nowMs >= arrMs) {
+      return bookedCount > 0 ||
+        hasActiveGps ||
+        s.status === 'departed' ||
+        s.tripStatus === 'in_progress'
+        ? 'completed'
+        : 'expired';
     }
-    if (nowMs >= depMs || s.status === 'departed' || (hasActiveGps && nowMs >= depMs - 2 * 3_600_000)) {
-      if (nowMs > depMs + 30 * 60_000 && bookedCount === 0 && !hasActiveGps && s.status !== 'departed') {
+    if (
+      nowMs >= depMs ||
+      s.status === 'departed' ||
+      s.tripStatus === 'in_progress' ||
+      (hasActiveGps && nowMs >= depMs - 2 * 3_600_000)
+    ) {
+      if (
+        nowMs > depMs + 30 * 60_000 &&
+        bookedCount === 0 &&
+        !hasActiveGps &&
+        s.status !== 'departed' &&
+        s.tripStatus !== 'in_progress'
+      ) {
         return 'expired';
       }
       return 'in_progress';
@@ -3578,11 +3601,15 @@ export class SafarGoStore {
     const issueKeywords =
       /(delay|late|rude|dirty|broken|unsafe|bad|horrible|worst|issue|problem|no ac|ac not|smell|uncomfortable|scam|cancel)/i;
     const requiresAttention =
-      clampedRating <= 3 || (cleanComment.length > 0 && issueKeywords.test(cleanComment));
+      clampedRating <= 2 ||
+      clampedRating <= 3 ||
+      (cleanComment.length > 0 && issueKeywords.test(cleanComment));
     const attentionReason = requiresAttention
-      ? clampedRating <= 3
-        ? `Low passenger rating (${clampedRating}★)`
-        : 'Passenger reported a service issue requiring review'
+      ? clampedRating <= 2
+        ? `Urgent low rating (${clampedRating}★) — operator must respond ASAP`
+        : clampedRating <= 3
+          ? `Low passenger rating (${clampedRating}★)`
+          : 'Passenger reported a service issue requiring review'
       : undefined;
 
     const review: Review = {
@@ -3606,9 +3633,12 @@ export class SafarGoStore {
       this.operatorAlerts.unshift({
         id: `opal-${uuidv4().slice(0, 8)}`,
         operatorId: operator.id,
-        title: `Review Requires Attention (${clampedRating}★)`,
-        message: `${input.passengerName}: "${cleanComment || 'Rated ' + clampedRating + ' stars'}". Please respond promptly to avoid SafarGo escalation.`,
-        severity: 'warning',
+        title:
+          clampedRating <= 2
+            ? `URGENT ${clampedRating}★ Review — Respond ASAP`
+            : `Review Requires Attention (${clampedRating}★)`,
+        message: `${input.passengerName}: "${cleanComment || 'Rated ' + clampedRating + ' stars'}". Please look into this ASAP and reply — otherwise SafarGo will email you an escalation notice.`,
+        severity: clampedRating <= 2 ? 'urgent' : 'warning',
         reviewId: review.id,
         read: false,
         createdAt: new Date().toISOString(),
@@ -3685,7 +3715,56 @@ export class SafarGoStore {
     return review;
   }
 
-  public escalateUnrespondedReviews(slaMinutes = 30): Review[] {
+  public async dispatchReviewEscalationEmails(
+    reviews: Review[],
+    customNote?: string
+  ): Promise<{ sentCount: number; lastProvider?: string; lastError?: string }> {
+    let sentCount = 0;
+    let lastProvider: string | undefined;
+    let lastError: string | undefined;
+
+    for (const r of reviews) {
+      if (r.escalationEmailSentAt) continue;
+      const op = this.operators.find((o) => o.id === r.operatorId);
+      const targetEmail = (op?.contactEmail || op?.loginEmail || '').trim();
+      if (!op || !targetEmail) continue;
+
+      try {
+        const res = await sendOperatorReviewEscalationEmail({
+          to: targetEmail,
+          operatorName: op.name,
+          reviewId: r.id,
+          passengerName: r.passengerName,
+          rating: r.rating,
+          comment: r.comment,
+          attentionReason: r.attentionReason,
+          createdAt: r.createdAt,
+          escalatedAt: r.escalatedAt || new Date().toISOString(),
+          customNote,
+        });
+        if (res.sent) {
+          r.escalationEmailSentAt = new Date().toISOString();
+          r.escalationEmailProvider = res.provider;
+          r.escalationEmailError = undefined;
+          sentCount++;
+          lastProvider = res.provider;
+          this.bumpSync();
+        }
+      } catch (err) {
+        r.escalationEmailError = (err as Error).message || 'Email delivery failed';
+        lastError = r.escalationEmailError;
+        logger.error('operator_review_escalation_email_failed', {
+          reviewId: r.id,
+          operatorId: op.id,
+          error: r.escalationEmailError,
+        });
+        this.bumpSync();
+      }
+    }
+    return { sentCount, lastProvider, lastError };
+  }
+
+  public escalateUnrespondedReviews(slaMinutes = 15): Review[] {
     const cutoff = Date.now() - slaMinutes * 60_000;
     const escalated: Review[] = [];
     for (const r of this.reviews) {
@@ -3701,7 +3780,7 @@ export class SafarGoStore {
           id: `opal-${uuidv4().slice(0, 8)}`,
           operatorId: r.operatorId,
           title: `SLA Breach • Look Into ${r.rating}★ Review Immediately`,
-          message: `Review ${r.id} exceeded ${slaMinutes}m SLA without operator reply. SafarGo has escalated this to you for immediate action.`,
+          message: `Review ${r.id} exceeded ${slaMinutes}m SLA without operator reply. SafarGo has emailed you and escalated this for immediate action.`,
           severity: 'urgent',
           reviewId: r.id,
           read: false,
@@ -4662,7 +4741,7 @@ export class SafarGoStore {
       departureTime?: string;
       durationMinutes?: number;
       price?: number;
-      tripStatus?: 'draft' | 'published' | 'cancelled';
+      tripStatus?: 'draft' | 'published' | 'in_progress' | 'completed' | 'cancelled';
       status?: Schedule['status'];
       seatPricing?: Record<string, number>;
       blockedSeats?: string[];
@@ -4765,6 +4844,160 @@ export class SafarGoStore {
 
     this.bumpSync();
     return sch;
+  }
+
+  public startLiveTrip(scheduleId: string, ownerOperatorId?: string): Schedule {
+    const sch = this.schedules.find((s) => s.id === scheduleId);
+    if (!sch) throw new Error('Schedule not found');
+    if (ownerOperatorId && sch.operatorId !== ownerOperatorId) {
+      throw new Error('You do not own this schedule.');
+    }
+    this.assertOperatorApproved(sch.operatorId);
+    if (sch.status === 'cancelled' || sch.tripStatus === 'cancelled') {
+      throw new Error('Cancelled trips cannot be started.');
+    }
+    if (sch.status === 'completed' || sch.tripStatus === 'completed') {
+      throw new Error('Completed trips cannot be restarted.');
+    }
+
+    const nowIso = new Date().toISOString();
+    sch.status = 'departed';
+    sch.tripStatus = 'in_progress';
+    sch.actualStartedAt = sch.actualStartedAt || nowIso;
+
+    const tel = this.ensureTelemetry(sch.id);
+    if (tel.progress01 <= 0) tel.progress01 = 0.05;
+    if (tel.speedKmh <= 0) tel.speedKmh = 58;
+    tel.seq += 1;
+
+    const op = this.operators.find((o) => o.id === sch.operatorId);
+    const affectedBookings = this.bookings.filter(
+      (b) =>
+        (b.outbound.scheduleId === sch.id || b.returnLeg?.scheduleId === sch.id) &&
+        b.status !== 'CANCELLED' &&
+        b.status !== 'REJECTED'
+    );
+    const notifiedUsers = new Set<string>();
+    for (const bk of affectedBookings) {
+      if (notifiedUsers.has(bk.userId)) continue;
+      notifiedUsers.add(bk.userId);
+      this.addNotification(
+        bk.userId,
+        `Trip Live • ${sch.origin} → ${sch.destination}`,
+        `${op?.name || 'Your bus'} (${sch.busNumber}) has started the live trip. Track live bus location and ETA now.`,
+        'trip_live',
+        { bookingId: bk.id, scheduleId: sch.id }
+      );
+    }
+
+    this.recordAudit(
+      ownerOperatorId || 'operator',
+      'schedule_start_live',
+      'schedule',
+      sch.id,
+      `Started live trip for ${sch.busNumber} (${sch.origin} -> ${sch.destination})`
+    );
+    this.bumpSync();
+    return { ...sch, lifecycleState: this.computeTripLifecycleState(sch) };
+  }
+
+  public completeTrip(
+    scheduleId: string,
+    ownerOperatorId?: string,
+    actor = 'operator'
+  ): { schedule: Schedule; updatedBookings: number } {
+    const sch = this.schedules.find((s) => s.id === scheduleId);
+    if (!sch) throw new Error('Schedule not found');
+    if (ownerOperatorId && sch.operatorId !== ownerOperatorId) {
+      throw new Error('You do not own this schedule.');
+    }
+    if (actor !== 'system_auto_arrival') {
+      this.assertOperatorApproved(sch.operatorId);
+    }
+    if (sch.status === 'cancelled' || sch.tripStatus === 'cancelled') {
+      throw new Error('Cancelled trips cannot be marked completed.');
+    }
+
+    const alreadyCompleted =
+      sch.status === 'completed' && sch.tripStatus === 'completed';
+    const nowIso = new Date().toISOString();
+    sch.status = 'completed';
+    sch.tripStatus = 'completed';
+    sch.actualCompletedAt = sch.actualCompletedAt || nowIso;
+
+    const tel = this.ensureTelemetry(sch.id);
+    tel.progress01 = 1;
+    tel.speedKmh = 0;
+    tel.seq += 1;
+
+    const op = this.operators.find((o) => o.id === sch.operatorId);
+    let updatedBookings = 0;
+    const notifiedUsers = new Set<string>();
+    for (const bk of this.bookings) {
+      const touchesTrip =
+        bk.outbound.scheduleId === sch.id || bk.returnLeg?.scheduleId === sch.id;
+      if (!touchesTrip) continue;
+      if (bk.status === 'CANCELLED' || bk.status === 'REJECTED') continue;
+      if (bk.status !== 'COMPLETED') {
+        bk.status = 'COMPLETED';
+        updatedBookings++;
+      }
+      if (!alreadyCompleted && !notifiedUsers.has(bk.userId)) {
+        notifiedUsers.add(bk.userId);
+        this.addNotification(
+          bk.userId,
+          `Ride Completed • Rate ${op?.name || 'Operator'}`,
+          `Your journey ${sch.origin} → ${sch.destination} (${bk.pnr}) is complete! Please share your star rating & review.`,
+          'trip_completed',
+          { bookingId: bk.id, scheduleId: sch.id }
+        );
+      }
+    }
+
+    if (!alreadyCompleted || updatedBookings > 0) {
+      this.recordAudit(
+        ownerOperatorId || actor,
+        'schedule_complete_trip',
+        'schedule',
+        sch.id,
+        `Trip completed for ${sch.busNumber} (${sch.origin} -> ${sch.destination}); updatedBookings=${updatedBookings}`
+      );
+      this.bumpSync();
+    }
+    return {
+      schedule: { ...sch, lifecycleState: this.computeTripLifecycleState(sch) },
+      updatedBookings,
+    };
+  }
+
+  public autoCompleteElapsedTrips(nowMs = Date.now()): number {
+    let completedCount = 0;
+    for (const sch of this.schedules) {
+      if (
+        sch.status === 'cancelled' ||
+        sch.tripStatus === 'cancelled' ||
+        sch.tripStatus === 'draft' ||
+        (sch.status === 'completed' && sch.tripStatus === 'completed')
+      ) {
+        continue;
+      }
+      const arrMs = new Date(sch.arrivalTime).getTime();
+      const bookedCount = (this.bookedSeatsMap[sch.id] ?? []).length;
+      const gps = this.telemetryProgress[sch.id];
+      const hasActiveGps = Boolean(gps && (gps.overrideLat !== undefined || gps.progress01 > 0));
+      if (
+        Number.isFinite(arrMs) &&
+        nowMs >= arrMs &&
+        (bookedCount > 0 ||
+          hasActiveGps ||
+          sch.status === 'departed' ||
+          sch.tripStatus === 'in_progress')
+      ) {
+        this.completeTrip(sch.id, undefined, 'system_auto_arrival');
+        completedCount++;
+      }
+    }
+    return completedCount;
   }
 
   public updateScheduleSeatPrices(

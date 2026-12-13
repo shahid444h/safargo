@@ -1764,9 +1764,14 @@ export const AdminDashboard: React.FC = () => {
                                 className="btn-sm red"
                                 style={{ marginTop: 8 }}
                                 onClick={async () => {
-                                  await webApi.escalateAdminReview(rev.id);
+                                  const escRes = await webApi.escalateAdminReview(rev.id);
+                                  const mailMsg = escRes.emailNotification?.sent
+                                    ? ` Email sent to ${escRes.emailNotification.to} (${escRes.emailNotification.provider}).`
+                                    : escRes.emailNotification?.error
+                                      ? ` Email failed: ${escRes.emailNotification.error}`
+                                      : '';
                                   setNotice(
-                                    `Escalated review ${rev.id} — SafarGo informed ${rev.operatorName} to look into it immediately.`
+                                    `Escalated review ${rev.id} — SafarGo informed ${rev.operatorName} to look into it immediately.${mailMsg}`
                                   );
                                   loadAll();
                                 }}

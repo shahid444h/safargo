@@ -325,9 +325,11 @@ export interface Schedule {
   ladiesSeats?: string[];
   supportedAddOns?: BookingAddOnOption[];
   stops: RouteStop[];
-  status: 'scheduled' | 'boarding' | 'departed' | 'cancelled';
-  tripStatus?: 'draft' | 'published' | 'cancelled';
+  status: 'scheduled' | 'boarding' | 'departed' | 'completed' | 'cancelled';
+  tripStatus?: 'draft' | 'published' | 'in_progress' | 'completed' | 'cancelled';
   lifecycleState?: TripLifecycleState;
+  actualStartedAt?: string;
+  actualCompletedAt?: string;
   assignedDriverName?: string;
   assignedDriverPhone?: string;
   cancelledReason?: string;
@@ -505,6 +507,9 @@ export interface Review {
   operatorRespondedAt?: string;
   escalationStatus?: 'none' | 'needs_attention' | 'escalated_by_safargo' | 'resolved';
   escalatedAt?: string;
+  escalationEmailSentAt?: string;
+  escalationEmailProvider?: string;
+  escalationEmailError?: string;
   createdAt: string;
 }
 
@@ -534,10 +539,13 @@ export interface NotificationItem {
     | 'anniversary'
     | 'event'
     | 'trip_cancelled'
+    | 'trip_live'
+    | 'trip_completed'
     | 'abandoned_search'
     | 'review_escalation';
   read: boolean;
   metadata?: {
+    bookingId?: string;
     scheduleId?: string;
     origin?: string;
     destination?: string;

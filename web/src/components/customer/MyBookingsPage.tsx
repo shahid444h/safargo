@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -51,6 +51,9 @@ export const MyBookingsPage: React.FC = () => {
     staff: 5,
   });
   const [reviewComment, setReviewComment] = useState('');
+  const [dismissedReviewIds, setDismissedReviewIds] = useState<string[]>([]);
+  const [locallyReviewedIds, setLocallyReviewedIds] = useState<string[]>([]);
+  const autoPromptedReviewRef = useRef<Set<string>>(new Set());
 
   const [newTravelerName, setNewTravelerName] = useState('');
   const [newTravelerAge, setNewTravelerAge] = useState('28');
@@ -65,13 +68,15 @@ export const MyBookingsPage: React.FC = () => {
     for (const b of bookings) {
       const st = (b.status || '').toLowerCase();
       const depIso = b.outbound?.departureTime || b.departureTime;
+      const arrIso = b.outbound?.arrivalTime || b.arrivalTime;
       const isBoarded =
         st === 'onboarded' ||
         st === 'boarded' ||
         st === 'completed' ||
         Boolean(b.outbound?.checkedIn) ||
         Boolean(b.outbound?.seatQrTickets?.some((t: any) => t.checkedIn));
-      const isPast = Boolean(depIso && new Date(depIso).getTime() < nowMs - 2 * 3600000);
+      const arrPast = Boolean(arrIso && new Date(arrIso).getTime() <= nowMs);
+      const isPast = arrPast || Boolean(depIso && new Date(depIso).getTime() < nowMs - 2 * 3600000);
       if (st === 'cancelled' || st === 'rejected') {
         cancelled.push(b);
       } else if (isBoarded || isPast) {
@@ -82,6 +87,30 @@ export const MyBookingsPage: React.FC = () => {
     }
     return { upcoming, completed, cancelled };
   }, [bookings, nowMs]);
+
+  const unreviewedCompleted = useMemo(
+    () =>
+      categorized.completed.find(
+        (b) =>
+          !b.hasReview &&
+          !locallyReviewedIds.includes(b.id) &&
+          !dismissedReviewIds.includes(b.id)
+      ),
+    [categorized.completed, locallyReviewedIds, dismissedReviewIds]
+  );
+
+  useEffect(() => {
+    if (
+      customerToken &&
+      unreviewedCompleted &&
+      !reviewTarget &&
+      !cancelTarget &&
+      !autoPromptedReviewRef.current.has(unreviewedCompleted.id)
+    ) {
+      autoPromptedReviewRef.current.add(unreviewedCompleted.id);
+      setReviewTarget(unreviewedCompleted);
+    }
+  }, [customerToken, unreviewedCompleted, reviewTarget, cancelTarget]);
 
   if (!customerToken) {
     return (
@@ -182,8 +211,11 @@ export const MyBookingsPage: React.FC = () => {
         comment: reviewComment.trim(),
         categories: reviewCats,
       });
+      const reviewedBookingId = reviewTarget.id;
+      setLocallyReviewedIds((prev) => [...prev, reviewedBookingId]);
       setReviewTarget(null);
       setReviewComment('');
+      await refreshCustomerData();
       showToast('Thank you! Your operator review is now published.');
     } catch (e: any) {
       showToast(e?.message || 'Could not submit review');
@@ -248,6 +280,49 @@ export const MyBookingsPage: React.FC = () => {
           <RefreshCw size={15} /> Sync Latest Status
         </button>
       </div>
+
+      {/* Post-Ride Automatic Review Prompt Banner */}
+      {unreviewedCompleted && (
+        <div
+          className="card"
+          style={{
+            marginBottom: 18,
+            padding: '14px 18px',
+            background: '#FFFBEB',
+            border: '1px solid #FDE68A',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: 14, color: '#92400E' }}>
+              ★ How was your completed trip ({unreviewedCompleted.outbound?.origin} → {unreviewedCompleted.outbound?.destination})?
+            </strong>
+            <div style={{ fontSize: 12.5, color: '#B45309', marginTop: 2 }}>
+              Share your star rating and comments for {unreviewedCompleted.outbound?.operatorName || unreviewedCompleted.operatorName}. 1★/2★ ratings trigger an immediate operator response SLA.
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button
+              type="button"
+              className="btn-primary"
+              onClick={() => setReviewTarget(unreviewedCompleted)}
+            >
+              <Star size={14} /> Rate Ride Now
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => setDismissedReviewIds((p) => [...p, unreviewedCompleted.id])}
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Tabs */}
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 18 }}>
@@ -601,11 +676,19 @@ export const MyBookingsPage: React.FC = () => {
                         )
                       );
                     })()}
-                    {tab === 'completed' && (
-                      <button className="btn-primary" onClick={() => setReviewTarget(b)}>
-                        <Star size={14} /> Rate Operator
-                      </button>
-                    )}
+                    {tab === 'completed' &&
+                      (b.hasReview || locallyReviewedIds.includes(b.id) ? (
+                        <span
+                          className="pill green"
+                          style={{ padding: '6px 12px', fontSize: 12, fontWeight: 700 }}
+                        >
+                          ★ Reviewed
+                        </span>
+                      ) : (
+                        <button className="btn-primary" onClick={() => setReviewTarget(b)}>
+                          <Star size={14} /> Rate Operator
+                        </button>
+                      ))}
                   </div>
                 </div>
               </div>

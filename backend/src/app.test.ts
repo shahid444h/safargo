@@ -4525,3 +4525,204 @@ test('Phase 25: Admin Configurable Customer Late Cancellation Fee & Tiered Windo
     server.close();
   }
 });
+
+test('Phase 26: Live Trip Start, Trip Completed, Auto-Completion After Arrival & 1-2 Star Review Escalation Email', async () => {
+  const localStore = new SafarGoStore();
+  const app = createApp(localStore);
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}/api`;
+
+  try {
+    const adminLogin = await fetch(`${base}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@safargo.in', password: ADMIN_PASSWORD }),
+    });
+    const adminTok = ((await adminLogin.json()) as { token: string }).token;
+
+    const opReg = await fetch(`${base}/operator/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Lifecycle Coach',
+        code: 'LFC',
+        fleetType: 'AC Sleeper',
+        contactEmail: 'lfc-alerts@safargo.test',
+        loginEmail: 'lfc@safargo.test',
+        phone: '+919911004401',
+        licenseNumber: 'TS-LFC-2026',
+        password: 'password123',
+      }),
+    });
+    const opId = ((await opReg.json()) as { operator: { id: string } }).operator.id;
+    await fetch(`${base}/admin/operators/${opId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTok}` },
+      body: JSON.stringify({ accountStatus: 'active' }),
+    });
+    const opLogin = await fetch(`${base}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'lfc@safargo.test', password: 'password123' }),
+    });
+    const opTok = ((await opLogin.json()) as { token: string }).token;
+
+    // 1. Create published future trip
+    const rtRes = await fetch(`${base}/operator/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opTok}` },
+      body: JSON.stringify({
+        origin: 'Hyderabad',
+        originTerminal: 'MGBS',
+        destination: 'Bengaluru',
+        destinationTerminal: 'Majestic',
+        basePrice: 900,
+        busNumber: 'TS-LFC-01',
+        autoPublishSchedule: true,
+        departureTime: new Date(Date.now() + 3_600_000).toISOString(),
+        repeatDays: 1,
+      }),
+    });
+    const schId = ((await rtRes.json()) as { schedule: { id: string } }).schedule.id;
+
+    // Passenger books seat 1A
+    const paxReg = await fetch(`${base}/auth/passenger/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Lifecycle Rider',
+        email: 'rider@safargo.test',
+        phone: '+919911004402',
+        password: 'password123',
+      }),
+    });
+    const paxTok = ((await paxReg.json()) as { token: string }).token;
+    const bkRes = await fetch(`${base}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${paxTok}` },
+      body: JSON.stringify({
+        sessionId: 'lfc-sess-1',
+        scheduleId: schId,
+        outboundSeats: ['1A'],
+        passengerName: 'Lifecycle Rider',
+        passengerEmail: 'rider@safargo.test',
+        passengerPhone: '+919911004402',
+        seatPassengers: [
+          { seat: '1A', name: 'Lifecycle Rider', email: 'rider@safargo.test', phone: '+919911004402' },
+        ],
+        paymentMethod: 'upi',
+      }),
+    });
+    const bk = ((await bkRes.json()) as { booking: { id: string } }).booking;
+
+    // 2. Operator clicks Start Live Trip -> updates schedule & sends live notification
+    const liveRes = await fetch(`${base}/operator/schedules/${schId}/start-live`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opTok}` },
+    });
+    assert.equal(liveRes.status, 200);
+    const liveJson = (await liveRes.json()) as {
+      schedule: { status: string; tripStatus: string; lifecycleState: string };
+    };
+    assert.equal(liveJson.schedule.status, 'departed');
+    assert.equal(liveJson.schedule.tripStatus, 'in_progress');
+    assert.equal(liveJson.schedule.lifecycleState, 'in_progress');
+
+    // 3. Operator clicks Trip Completed -> marks schedule & booking COMPLETED everywhere
+    const compRes = await fetch(`${base}/operator/schedules/${schId}/complete`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opTok}` },
+    });
+    assert.equal(compRes.status, 200);
+    const compJson = (await compRes.json()) as {
+      schedule: { status: string; tripStatus: string; lifecycleState: string };
+      updatedBookings: number;
+    };
+    assert.equal(compJson.schedule.status, 'completed');
+    assert.equal(compJson.schedule.lifecycleState, 'completed');
+    assert.equal(compJson.updatedBookings, 1);
+
+    const paxBkRes = await fetch(`${base}/bookings`, {
+      headers: { Authorization: `Bearer ${paxTok}` },
+    });
+    const paxBkJson = (await paxBkRes.json()) as {
+      bookings: { id: string; status: string; hasReview?: boolean }[];
+    };
+    assert.equal(paxBkJson.bookings[0].status, 'COMPLETED');
+    assert.equal(paxBkJson.bookings[0].hasReview, false);
+
+    // 4. Auto-completion after arrivalTime passes
+    const rt2Res = await fetch(`${base}/operator/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opTok}` },
+      body: JSON.stringify({
+        origin: 'Hyderabad',
+        originTerminal: 'MGBS',
+        destination: 'Vijayawada',
+        destinationTerminal: 'PNBS',
+        basePrice: 500,
+        busNumber: 'TS-LFC-02',
+        autoPublishSchedule: true,
+        departureTime: new Date(Date.now() - 8 * 3_600_000).toISOString(),
+        repeatDays: 1,
+      }),
+    });
+    const sch2Id = ((await rt2Res.json()) as { schedule: { id: string } }).schedule.id;
+    localStore.startLiveTrip(sch2Id);
+    const autoDone = localStore.autoCompleteElapsedTrips();
+    assert.ok(autoDone >= 1);
+    const sch2 = localStore.schedules.find((s) => s.id === sch2Id)!;
+    assert.equal(sch2.status, 'completed');
+
+    // 5. Customer submits 1-star review -> requiresAttention=true; SafarGo escalates & emails operator
+    const revRes = await fetch(`${base}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${paxTok}` },
+      body: JSON.stringify({
+        operatorId: opId,
+        bookingId: bk.id,
+        scheduleId: schId,
+        rating: 1,
+        comment: 'AC not working and delayed 2 hours',
+      }),
+    });
+    assert.equal(revRes.status, 201);
+    const rev = ((await revRes.json()) as {
+      review: { id: string; requiresAttention: boolean; rating: number };
+    }).review;
+    assert.equal(rev.requiresAttention, true);
+    assert.equal(rev.rating, 1);
+
+    const escRes = await fetch(`${base}/admin/reviews/${rev.id}/escalate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminTok}` },
+      body: JSON.stringify({ note: 'Respond to 1-star passenger review immediately.' }),
+    });
+    assert.equal(escRes.status, 200);
+    const escJson = (await escRes.json()) as {
+      review: { escalationStatus: string; escalationEmailSentAt?: string };
+      emailNotification: { sent: boolean; to?: string };
+    };
+    assert.equal(escJson.review.escalationStatus, 'escalated_by_safargo');
+    assert.equal(escJson.emailNotification.to, 'lfc-alerts@safargo.test');
+    if (escJson.emailNotification.sent) {
+      assert.ok(escJson.review.escalationEmailSentAt);
+    }
+
+    // Verify operator response resolves the escalation & marks booking hasReview=true
+    const replyRes = await fetch(`${base}/operator/reviews/${rev.id}/respond`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opTok}` },
+      body: JSON.stringify({ response: 'Apologies, AC compressor repaired and partial voucher issued.' }),
+    });
+    assert.equal(replyRes.status, 200);
+    const paxBkAfter = (await (
+      await fetch(`${base}/bookings`, { headers: { Authorization: `Bearer ${paxTok}` } })
+    ).json()) as { bookings: { hasReview?: boolean }[] };
+    assert.equal(paxBkAfter.bookings[0].hasReview, true);
+  } finally {
+    server.close();
+  }
+});

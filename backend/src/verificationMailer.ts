@@ -313,18 +313,11 @@ export async function checkTwilioVerificationCode(
   return Boolean(body.valid || body.status === 'approved');
 }
 
-export async function sendOnboardingConfirmationEmail(payload: {
+async function deliverTransactionalEmail(input: {
   to: string;
-  passengerName: string;
-  bookingId?: string;
-  pnr: string;
-  seat: string;
-  operatorName: string;
-  busNumber: string;
-  route: string;
-  boardingPoint: string;
-  checkedInAt: string;
-  checkInLocation?: string;
+  subject: string;
+  text: string;
+  purpose: string;
   writeSandbox?: boolean;
 }): Promise<{
   sent: boolean;
@@ -332,35 +325,8 @@ export async function sendOnboardingConfirmationEmail(payload: {
   subject: string;
   message: string;
 }> {
-  const {
-    to,
-    passengerName,
-    bookingId,
-    pnr,
-    seat,
-    operatorName,
-    busNumber,
-    route,
-    boardingPoint,
-    checkedInAt,
-    checkInLocation,
-    writeSandbox = true,
-  } = payload;
-  const cleanTo = (to || '').trim();
-  const onboardingLocation = (checkInLocation || boardingPoint || 'Boarding Terminal').trim();
-  const subject = 'SafarGo – Passenger Successfully Onboarded';
-  const message =
-    `Hello ${passengerName},\n\n` +
-    `You have successfully onboarded your SafarGo bus.\n\n` +
-    `Booking ID: ${bookingId || pnr}\n` +
-    `Booking Reference (PNR): ${pnr}\n` +
-    `Seat Number: ${seat}\n` +
-    `Bus & Operator: ${operatorName} (${busNumber})\n` +
-    `Route: ${route}\n` +
-    `Boarding Point: ${boardingPoint}\n` +
-    `Onboarding Date & Time: ${new Date(checkedInAt).toLocaleString()}\n` +
-    `Onboarding Location: ${onboardingLocation}\n\n` +
-    `Have a safe journey with SafarGo!\n`;
+  const cleanTo = (input.to || '').trim();
+  const { subject, text: message, purpose, writeSandbox = true } = input;
 
   if (!cleanTo || !cleanTo.includes('@')) {
     return { sent: false, provider: 'sandbox_outbox', subject, message };
@@ -397,7 +363,7 @@ export async function sendOnboardingConfirmationEmail(payload: {
         text: message,
       });
       if (info.rejected && info.rejected.length > 0) {
-        throw new Error(`SMTP rejected onboarding email: ${info.rejected.join(', ')}`);
+        throw new Error(`SMTP rejected ${purpose} email: ${info.rejected.join(', ')}`);
       }
       return { sent: true, provider: 'smtp', subject, message };
     }
@@ -408,7 +374,7 @@ export async function sendOnboardingConfirmationEmail(payload: {
       const res = await fetch(process.env.SAFARGO_EMAIL_WEBHOOK_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: cleanTo, subject, text: message, purpose: 'onboarding_confirmed' }),
+        body: JSON.stringify({ to: cleanTo, subject, text: message, purpose }),
       });
       if (res.ok) return { sent: true, provider: 'email_webhook', subject, message };
     } catch {
@@ -429,10 +395,10 @@ export async function sendOnboardingConfirmationEmail(payload: {
         }
       }
       existing.unshift({
-        id: `onboard-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: `${purpose}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         channel: 'email',
         target: cleanTo,
-        purpose: 'onboarding_confirmed',
+        purpose,
         subject,
         message,
         createdAt: new Date().toISOString(),
@@ -445,4 +411,88 @@ export async function sendOnboardingConfirmationEmail(payload: {
   }
 
   return { sent: true, provider: 'sandbox_outbox', subject, message };
+}
+
+export async function sendOnboardingConfirmationEmail(payload: {
+  to: string;
+  passengerName: string;
+  bookingId?: string;
+  pnr: string;
+  seat: string;
+  operatorName: string;
+  busNumber: string;
+  route: string;
+  boardingPoint: string;
+  checkedInAt: string;
+  checkInLocation?: string;
+  writeSandbox?: boolean;
+}): Promise<{
+  sent: boolean;
+  provider: 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  subject: string;
+  message: string;
+}> {
+  const onboardingLocation = (payload.checkInLocation || payload.boardingPoint || 'Boarding Terminal').trim();
+  const subject = 'SafarGo – Passenger Successfully Onboarded';
+  const message =
+    `Hello ${payload.passengerName},\n\n` +
+    `You have successfully onboarded your SafarGo bus.\n\n` +
+    `Booking ID: ${payload.bookingId || payload.pnr}\n` +
+    `Booking Reference (PNR): ${payload.pnr}\n` +
+    `Seat Number: ${payload.seat}\n` +
+    `Bus & Operator: ${payload.operatorName} (${payload.busNumber})\n` +
+    `Route: ${payload.route}\n` +
+    `Boarding Point: ${payload.boardingPoint}\n` +
+    `Onboarding Date & Time: ${new Date(payload.checkedInAt).toLocaleString()}\n` +
+    `Onboarding Location: ${onboardingLocation}\n\n` +
+    `Have a safe journey with SafarGo!\n`;
+
+  return deliverTransactionalEmail({
+    to: payload.to,
+    subject,
+    text: message,
+    purpose: 'onboarding_confirmed',
+    writeSandbox: payload.writeSandbox,
+  });
+}
+
+export async function sendOperatorReviewEscalationEmail(payload: {
+  to: string;
+  operatorName: string;
+  reviewId: string;
+  passengerName: string;
+  rating: number;
+  comment: string;
+  attentionReason?: string;
+  createdAt: string;
+  escalatedAt: string;
+  customNote?: string;
+  writeSandbox?: boolean;
+}): Promise<{
+  sent: boolean;
+  provider: 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  subject: string;
+  message: string;
+}> {
+  const subject = `SafarGo Urgent Action Required – ${payload.rating}★ Passenger Review Needs Immediate Response`;
+  const message =
+    `Hello ${payload.operatorName},\n\n` +
+    `SafarGo Quality & Compliance has escalated an unresponded passenger review that requires your immediate attention.\n\n` +
+    `Review ID: ${payload.reviewId}\n` +
+    `Passenger: ${payload.passengerName}\n` +
+    `Rating: ${payload.rating} / 5 Stars\n` +
+    `Passenger Comment: "${payload.comment || '(No written comment)'}"\n` +
+    `Flag Reason: ${payload.attentionReason || 'Low star rating requiring immediate operator response'}\n` +
+    `Submitted At: ${new Date(payload.createdAt).toLocaleString()}\n` +
+    `Escalated At: ${new Date(payload.escalatedAt).toLocaleString()}\n` +
+    (payload.customNote ? `SafarGo Admin Note: ${payload.customNote}\n` : '') +
+    `\nPlease log in to your SafarGo Operator Dashboard or Operator Mobile App immediately to investigate and submit an official response to this passenger.\n`;
+
+  return deliverTransactionalEmail({
+    to: payload.to,
+    subject,
+    text: message,
+    purpose: 'review_escalation',
+    writeSandbox: payload.writeSandbox,
+  });
 }

@@ -40,6 +40,7 @@ import {
   getConfiguredEmailProvider,
   getConfiguredSmsProvider,
   sendOnboardingConfirmationEmail,
+  sendOperatorReviewEscalationEmail,
 } from './verificationMailer';
 import { AuthSession, PaymentMethod, SupportTicket, TimeBucket } from './types';
 
@@ -989,12 +990,18 @@ export function createApp(
     const session = requireSession(req, res, 'passenger');
     if (!session || !session.userId) return;
     store.releaseExpiredHolds();
+    store.autoCompleteElapsedTrips();
     const myBookings = store.bookings
       .filter((b) => b.userId === session.userId)
-      .map((b) => store.ensureBookingQrTickets(b));
+      .map((b) => ({
+        ...store.ensureBookingQrTickets(b),
+        hasReview: store.reviews.some((r) => r.bookingId === b.id),
+      }));
+    const myReviews = store.reviews.filter((r) => r.userId === session.userId);
     res.json({
       syncVersion: store.syncVersion,
       bookings: myBookings,
+      reviews: myReviews,
     });
   });
 
@@ -1354,7 +1361,7 @@ export function createApp(
     if (!session || !session.userId) return;
     try {
       const passenger = store.getPassengerById(session.userId);
-      const { operatorId, bookingId, scheduleId, passengerName, rating, comment } = req.body ?? {};
+      const { operatorId, bookingId, scheduleId, passengerName, rating, comment, categories } = req.body ?? {};
       if (!operatorId || !rating) {
         return res
           .status(400)
@@ -1368,6 +1375,7 @@ export function createApp(
         passengerName: passengerName || passenger?.name || 'Passenger',
         rating: Number(rating),
         comment: comment ? String(comment) : '',
+        categories,
       });
       res.status(201).json({
         review,
@@ -1447,7 +1455,13 @@ export function createApp(
     const session = requireSession(req, res, 'passenger');
     if (!session || !session.userId) return;
     store.releaseExpiredHolds();
-    store.escalateUnrespondedReviews(30);
+    store.autoCompleteElapsedTrips();
+    const slaEscalated = store.escalateUnrespondedReviews(
+      Math.max(1, Number(process.env.REVIEW_ESCALATION_SLA_MINUTES) || 15)
+    );
+    if (slaEscalated.length > 0) {
+      void store.dispatchReviewEscalationEmails(slaEscalated);
+    }
     store.checkAndSendAccountAnniversaries(session.userId);
     const passenger = store.getPassengerById(session.userId);
     if (!passenger) return res.status(404).json({ error: 'Passenger not found' });
@@ -1462,7 +1476,10 @@ export function createApp(
     );
     const myBookings = store.bookings
       .filter((b) => b.userId === session.userId)
-      .map((b) => store.ensureBookingQrTickets(b));
+      .map((b) => ({
+        ...store.ensureBookingQrTickets(b),
+        hasReview: store.reviews.some((r) => r.bookingId === b.id),
+      }));
 
     res.json({
       syncVersion: store.syncVersion,
@@ -1595,7 +1612,13 @@ export function createApp(
     const op = store.operators.find((o) => o.id === session.operatorId);
     if (!op) return res.status(404).json({ error: 'Operator account not found' });
 
-    store.escalateUnrespondedReviews(30);
+    store.autoCompleteElapsedTrips();
+    const opEscalated = store.escalateUnrespondedReviews(
+      Math.max(1, Number(process.env.REVIEW_ESCALATION_SLA_MINUTES) || 15)
+    );
+    if (opEscalated.length > 0) {
+      void store.dispatchReviewEscalationEmails(opEscalated);
+    }
     const myRoutes = store.approvedRoutes.filter((r) => r.operatorId === op.id);
     const myRegisteredBuses = store.buses.filter((b) => b.operatorId === op.id);
     const mySeatTemplates = store.seatTemplates.filter((t) => t.operatorId === op.id);
@@ -1840,6 +1863,28 @@ export function createApp(
       }
     }
   );
+
+  app.post('/api/operator/schedules/:id/start-live', (req: Request, res: Response) => {
+    const session = requireSession(req, res, 'operator');
+    if (!session || !session.operatorId) return;
+    try {
+      const schedule = store.startLiveTrip(paramStr(req.params.id), session.operatorId);
+      res.json({ schedule, syncVersion: store.syncVersion });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/operator/schedules/:id/complete', (req: Request, res: Response) => {
+    const session = requireSession(req, res, 'operator');
+    if (!session || !session.operatorId) return;
+    try {
+      const result = store.completeTrip(paramStr(req.params.id), session.operatorId);
+      res.json({ ...result, syncVersion: store.syncVersion });
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
 
   app.post('/api/operator/schedules/:id/cancel', async (req: Request, res: Response) => {
     const session = requireSession(req, res, 'operator');
@@ -2757,7 +2802,13 @@ export function createApp(
 
   app.get('/api/admin/reviews', (req: Request, res: Response) => {
     if (!requireSession(req, res, 'admin')) return;
-    store.escalateUnrespondedReviews(30);
+    store.autoCompleteElapsedTrips();
+    const adminEscalated = store.escalateUnrespondedReviews(
+      Math.max(1, Number(process.env.REVIEW_ESCALATION_SLA_MINUTES) || 15)
+    );
+    if (adminEscalated.length > 0) {
+      void store.dispatchReviewEscalationEmails(adminEscalated);
+    }
     const enriched = store.reviews.map((r) => ({
       ...r,
       operatorName:
@@ -2766,14 +2817,51 @@ export function createApp(
     res.json({ reviews: enriched });
   });
 
-  app.post('/api/admin/reviews/:id/escalate', (req: Request, res: Response) => {
+  app.post('/api/admin/reviews/:id/escalate', async (req: Request, res: Response) => {
     if (!requireSession(req, res, 'admin')) return;
     try {
-      const review = store.escalateReviewByAdmin(
-        paramStr(req.params.id),
-        req.body?.note ? String(req.body.note) : undefined
-      );
-      res.json({ review, syncVersion: store.syncVersion });
+      const customNote = req.body?.note ? String(req.body.note) : undefined;
+      const review = store.escalateReviewByAdmin(paramStr(req.params.id), customNote);
+      const op = store.operators.find((o) => o.id === review.operatorId);
+      const targetEmail = (op?.contactEmail || op?.loginEmail || '').trim();
+      let emailNotification: {
+        sent: boolean;
+        provider: string;
+        to?: string;
+        error?: string;
+      } = { sent: false, provider: 'none' };
+
+      if (op && targetEmail) {
+        try {
+          const sentRes = await sendOperatorReviewEscalationEmail({
+            to: targetEmail,
+            operatorName: op.name,
+            reviewId: review.id,
+            passengerName: review.passengerName,
+            rating: review.rating,
+            comment: review.comment,
+            attentionReason: review.attentionReason,
+            createdAt: review.createdAt,
+            escalatedAt: review.escalatedAt || new Date().toISOString(),
+            customNote,
+          });
+          review.escalationEmailSentAt = new Date().toISOString();
+          review.escalationEmailProvider = sentRes.provider;
+          review.escalationEmailError = undefined;
+          store.persist();
+          emailNotification = {
+            sent: sentRes.sent,
+            provider: sentRes.provider,
+            to: targetEmail,
+          };
+        } catch (emailErr) {
+          const msg = (emailErr as Error).message || 'Failed to send escalation email.';
+          review.escalationEmailError = msg;
+          store.persist();
+          emailNotification = { sent: false, provider: 'smtp', to: targetEmail, error: msg };
+        }
+      }
+      res.json({ review, emailNotification, syncVersion: store.syncVersion });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
@@ -2812,6 +2900,7 @@ export function createApp(
 
   app.get('/api/admin/catalog', (req: Request, res: Response) => {
     if (!requireSession(req, res, 'admin')) return;
+    store.autoCompleteElapsedTrips();
     res.json(store.getAdminCatalog());
   });
 

@@ -392,6 +392,27 @@ export const safargoApi = {
       passengers: any[];
     }>(`/operator/schedules/${encodeURIComponent(scheduleId)}/manifest`),
 
+  startOperatorTrip: (scheduleId: string) =>
+    request<{ schedule: Schedule; syncVersion: number }>(
+      `/operator/schedules/${encodeURIComponent(scheduleId)}/start-live`,
+      { method: 'POST' }
+    ),
+
+  completeOperatorTrip: (scheduleId: string) =>
+    request<{ schedule: Schedule; updatedBookings: number; syncVersion: number }>(
+      `/operator/schedules/${encodeURIComponent(scheduleId)}/complete`,
+      { method: 'POST' }
+    ),
+
+  respondOperatorReview: (reviewId: string, response: string) =>
+    request<{ review: Review; syncVersion: number }>(
+      `/operator/reviews/${encodeURIComponent(reviewId)}/respond`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ response }),
+      }
+    ),
+
   verifyOperatorQr: (
     qrPayload: string,
     options?: {

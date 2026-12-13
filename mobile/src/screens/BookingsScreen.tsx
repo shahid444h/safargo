@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -46,6 +46,7 @@ export const BookingsScreen: React.FC = () => {
   const [comment, setComment] = useState('');
   const [reviews, setReviews] = useState<Review[]>([]);
   const [promptDismissedIds, setPromptDismissedIds] = useState<string[]>([]);
+  const autoPromptedReviewRef = useRef<Set<string>>(new Set());
 
   // Customer Cancellation Modal & Suggested Alternatives State
   const [cancelTarget, setCancelTarget] = useState<Booking | null>(null);
@@ -101,11 +102,29 @@ export const BookingsScreen: React.FC = () => {
     const reviewedBookingIds = new Set(reviews.map((r) => r.bookingId).filter(Boolean));
     return bookings.find((b) => {
       if (b.status === 'CANCELLED' || b.status === 'REJECTED') return false;
-      if (reviewedBookingIds.has(b.id) || promptDismissedIds.includes(b.id)) return false;
+      if ((b as any).hasReview || reviewedBookingIds.has(b.id) || promptDismissedIds.includes(b.id)) {
+        return false;
+      }
       const arrPast = new Date(b.outbound.arrivalTime).getTime() < Date.now();
       return b.status === 'COMPLETED' || b.outbound.checkedIn || arrPast;
     });
   }, [bookings, reviews, promptDismissedIds]);
+
+  useEffect(() => {
+    if (
+      authRole === 'passenger' &&
+      unreviewedCompleted &&
+      !reviewTarget &&
+      !cancelTarget &&
+      !qrBooking &&
+      !autoPromptedReviewRef.current.has(unreviewedCompleted.id)
+    ) {
+      autoPromptedReviewRef.current.add(unreviewedCompleted.id);
+      setRating(5);
+      setComment('');
+      setReviewTarget(unreviewedCompleted);
+    }
+  }, [authRole, unreviewedCompleted, reviewTarget, cancelTarget, qrBooking]);
 
   const openCancelFlow = async (booking: Booking) => {
     setCancelTarget(booking);

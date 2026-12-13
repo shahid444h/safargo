@@ -616,6 +616,21 @@ export const webApi = {
       body: JSON.stringify(body),
     }),
 
+  startOperatorTrip: (scheduleId: string) =>
+    req<{ schedule: any; syncVersion: number }>(`/operator/schedules/${scheduleId}/start-live`, {
+      method: 'POST',
+      token: getOperatorToken(),
+    }),
+
+  completeOperatorTrip: (scheduleId: string) =>
+    req<{ schedule: any; updatedBookings: number; syncVersion: number }>(
+      `/operator/schedules/${scheduleId}/complete`,
+      {
+        method: 'POST',
+        token: getOperatorToken(),
+      }
+    ),
+
   getScheduleSeatMap: (scheduleId: string) =>
     req<{
       schedule: any;
@@ -899,7 +914,11 @@ export const webApi = {
     req<{ reviews: any[] }>('/admin/reviews', { token: getAdminToken() }),
 
   escalateAdminReview: (reviewId: string, note?: string) =>
-    req<{ review: any }>(`/admin/reviews/${reviewId}/escalate`, {
+    req<{
+      review: any;
+      emailNotification?: { sent: boolean; provider: string; to?: string; error?: string };
+      syncVersion: number;
+    }>(`/admin/reviews/${reviewId}/escalate`, {
       method: 'POST',
       token: getAdminToken(),
       body: JSON.stringify({ note }),

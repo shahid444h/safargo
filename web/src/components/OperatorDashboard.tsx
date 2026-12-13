@@ -999,6 +999,33 @@ export const OperatorDashboard: React.FC = () => {
 
         <main className="main-container">
           <div className="dash-stack">
+            {unrespondedAttentionCount > 0 && (
+              <div
+                className="card"
+                style={{
+                  borderColor: '#EF4444',
+                  background: '#FEF2F2',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                  padding: '12px 18px',
+                }}
+              >
+                <div style={{ fontSize: 13.5, color: '#991B1B', fontWeight: 700 }}>
+                  ⚠️ Urgent Action Required: {unrespondedAttentionCount} low-rating (1★/2★) or flagged passenger review(s) await your response ASAP — SafarGo emails escalations automatically if left unresponded.
+                </div>
+                <button
+                  type="button"
+                  className="btn-sm red"
+                  onClick={() => setSection('reviews')}
+                >
+                  Respond Now →
+                </button>
+              </div>
+            )}
+
             {/* 1. DASHBOARD & QUICK START */}
             {section === 'overview' && (
               <div className="dash-stack anim-in">
@@ -2164,8 +2191,28 @@ export const OperatorDashboard: React.FC = () => {
                                 <strong style={{ color: '#0F766E', textDecoration: 'underline' }}>
                                   {s.busNumber}
                                 </strong>
-                                <span className={`pill ${isDraft ? 'amber' : 'green'}`}>
-                                  {isDraft ? 'DRAFT' : 'LIVE'}
+                                <span
+                                  className={`pill ${
+                                    s.status === 'cancelled' || s.tripStatus === 'cancelled'
+                                      ? 'red'
+                                      : s.lifecycleState === 'completed' || s.status === 'completed'
+                                      ? 'navy'
+                                      : s.lifecycleState === 'in_progress' || s.status === 'departed'
+                                      ? 'teal'
+                                      : isDraft
+                                      ? 'amber'
+                                      : 'green'
+                                  }`}
+                                >
+                                  {s.status === 'cancelled' || s.tripStatus === 'cancelled'
+                                    ? 'CANCELLED'
+                                    : s.lifecycleState === 'completed' || s.status === 'completed'
+                                    ? 'COMPLETED'
+                                    : s.lifecycleState === 'in_progress' || s.status === 'departed'
+                                    ? 'LIVE TRIP'
+                                    : isDraft
+                                    ? 'DRAFT'
+                                    : 'LIVE'}
                                 </span>
                               </div>
                               <div className="muted">
@@ -2333,7 +2380,55 @@ export const OperatorDashboard: React.FC = () => {
                                   ? 'Publish'
                                   : 'Publish Live'}
                               </button>
-                              {!isDraft && s.status !== 'cancelled' && s.tripStatus !== 'cancelled' && (
+                               {!isDraft &&
+                                 s.status !== 'cancelled' &&
+                                 s.tripStatus !== 'cancelled' &&
+                                 s.lifecycleState !== 'completed' &&
+                                 s.status !== 'completed' && (
+                                   <>
+                                     {s.lifecycleState !== 'in_progress' && s.status !== 'departed' && (
+                                       <button
+                                         type="button"
+                                         className="btn-sm"
+                                         style={{ background: '#0F766E', color: '#fff', border: 'none' }}
+                                         onClick={async () => {
+                                           try {
+                                             await webApi.startOperatorTrip(s.id);
+                                             showToast(`Live Trip started for ${s.busNumber}! Passengers notified.`);
+                                             await loadMyAccount();
+                                           } catch (err) {
+                                             showToast((err as Error).message || 'Could not start live trip.');
+                                           }
+                                         }}
+                                       >
+                                         Live Trip
+                                       </button>
+                                     )}
+                                     <button
+                                       type="button"
+                                       className="btn-sm"
+                                       style={{ background: '#1E293B', color: '#fff', border: 'none' }}
+                                       onClick={async () => {
+                                         try {
+                                           const res = await webApi.completeOperatorTrip(s.id);
+                                           showToast(
+                                             `Trip ${s.busNumber} marked Completed! Updated ${res.updatedBookings} booking(s) & prompted passengers to review.`
+                                           );
+                                           await loadMyAccount();
+                                         } catch (err) {
+                                           showToast((err as Error).message || 'Could not complete trip.');
+                                         }
+                                       }}
+                                     >
+                                       Trip Completed
+                                     </button>
+                                   </>
+                                 )}
+                               {!isDraft &&
+                                 s.status !== 'cancelled' &&
+                                 s.tripStatus !== 'cancelled' &&
+                                 s.lifecycleState !== 'completed' &&
+                                 s.status !== 'completed' && (
                                 <button
                                   type="button"
                                   className="btn-outline"
@@ -2347,7 +2442,10 @@ export const OperatorDashboard: React.FC = () => {
                                   Move to Draft
                                 </button>
                               )}
-                              {s.status !== 'cancelled' && s.tripStatus !== 'cancelled' && (
+                              {s.status !== 'cancelled' &&
+                                s.tripStatus !== 'cancelled' &&
+                                s.lifecycleState !== 'completed' &&
+                                s.status !== 'completed' && (
                                 <button
                                   className="btn-sm red"
                                   onClick={() => {
