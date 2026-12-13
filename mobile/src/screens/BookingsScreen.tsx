@@ -37,6 +37,7 @@ export const BookingsScreen: React.FC = () => {
     refreshSync,
     openLiveTracking,
     openExploreWithRoute,
+    cancellationPolicy,
   } = useApp();
   const [tab, setTab] = useState<'upcoming' | 'completed' | 'cancelled'>('upcoming');
   const [qrBooking, setQrBooking] = useState<Booking | null>(null);
@@ -117,8 +118,14 @@ export const BookingsScreen: React.FC = () => {
     } catch {
       const hoursToDep =
         (new Date(booking.outbound.departureTime).getTime() - Date.now()) / 3_600_000;
-      const isFree = hoursToDep >= 24;
-      const feePct = isFree ? 0 : hoursToDep >= 4 ? 30 : 50;
+      const freeHrs = cancellationPolicy.customerFreeCancelHours ?? 24;
+      const urgentHrs = Math.min(freeHrs, cancellationPolicy.customerUrgentCancelHours ?? 4);
+      const isFree = hoursToDep >= freeHrs;
+      const feePct = isFree
+        ? 0
+        : hoursToDep >= urgentHrs
+          ? cancellationPolicy.customerLateCancelFeePct ?? 30
+          : cancellationPolicy.customerUrgentCancelFeePct ?? 50;
       const feeAmt = Math.round((booking.totalPaid * feePct) / 100);
       setCancelPreview({
         hoursToDeparture: Math.round(hoursToDep * 10) / 10,
@@ -127,8 +134,8 @@ export const BookingsScreen: React.FC = () => {
         cancellationFee: feeAmt,
         refundAmount: Math.max(0, booking.totalPaid - feeAmt),
         policySummary: isFree
-          ? '24+ hours before departure: 0 extra cancellation fee.'
-          : `Under 24h to departure: ${feePct}% fee applies.`,
+          ? `${freeHrs}+ hours before departure: 0 extra cancellation fee.`
+          : `Under ${freeHrs}h to departure: ${feePct}% fee applies.`,
         alternatives: [],
       });
     } finally {

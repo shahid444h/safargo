@@ -47,6 +47,12 @@ interface AppContextValue {
   operators: Operator[];
   promos: PromoCampaign[];
   rewards: RewardCatalogItem[];
+  cancellationPolicy: {
+    customerFreeCancelHours: number;
+    customerLateCancelFeePct: number;
+    customerUrgentCancelHours: number;
+    customerUrgentCancelFeePct: number;
+  };
   loyalty: LoyaltyAccount | null;
   bookings: Booking[];
   notifications: NotificationItem[];
@@ -155,6 +161,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [operators, setOperators] = useState<Operator[]>([]);
   const [promos, setPromos] = useState<PromoCampaign[]>([]);
   const [rewards, setRewards] = useState<RewardCatalogItem[]>([]);
+  const [cancellationPolicy, setCancellationPolicy] = useState({
+    customerFreeCancelHours: 24,
+    customerLateCancelFeePct: 30,
+    customerUrgentCancelHours: 4,
+    customerUrgentCancelFeePct: 50,
+  });
   const [loyalty, setLoyalty] = useState<LoyaltyAccount | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
@@ -286,6 +298,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       setOperators(meta.operators);
       setPromos(meta.promos);
       setRewards(meta.rewards);
+      if (meta.cancellationPolicy) setCancellationPolicy(meta.cancellationPolicy);
       setBackendConnected(true);
       setBackendError(null);
 
@@ -550,6 +563,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       operators,
       promos,
       rewards,
+      cancellationPolicy,
       loyalty,
       bookings,
       notifications,
@@ -602,6 +616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       operators,
       promos,
       rewards,
+      cancellationPolicy,
       loyalty,
       bookings,
       notifications,

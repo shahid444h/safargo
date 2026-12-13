@@ -766,6 +766,9 @@ export interface RewardCatalogItem {
 export interface PlatformConfig {
   holdDurationSeconds: number;
   customerFreeCancelHours: number;
+  customerLateCancelFeePct: number;
+  customerUrgentCancelHours: number;
+  customerUrgentCancelFeePct: number;
   operatorCutoffHours: number;
   operatorCancelRuleMode: 'at_least_24h_before' | 'within_24h_of_departure';
   lateOperatorPenaltyPct: number;

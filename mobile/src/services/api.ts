@@ -152,6 +152,12 @@ export const safargoApi = {
       operators: Operator[];
       promos: PromoCampaign[];
       rewards: RewardCatalogItem[];
+      cancellationPolicy?: {
+        customerFreeCancelHours: number;
+        customerLateCancelFeePct: number;
+        customerUrgentCancelHours: number;
+        customerUrgentCancelFeePct: number;
+      };
     }>('/meta'),
 
   searchSchedules: (params: {

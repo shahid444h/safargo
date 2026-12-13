@@ -2216,11 +2216,58 @@ export const AdminDashboard: React.FC = () => {
                         Customer Free Cancellation Cutoff (hours before dep)
                         <input
                           type="number"
-                          value={platformCfg.customerFreeCancelHours}
+                          min={1}
+                          max={168}
+                          value={platformCfg.customerFreeCancelHours ?? 24}
                           onChange={(e) =>
                             setPlatformCfg({
                               ...platformCfg,
                               customerFreeCancelHours: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Customer Late Cancellation Fee (% between urgent &amp; free cutoff)
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={platformCfg.customerLateCancelFeePct ?? 30}
+                          onChange={(e) =>
+                            setPlatformCfg({
+                              ...platformCfg,
+                              customerLateCancelFeePct: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Urgent Last-Minute Window (hours before dep)
+                        <input
+                          type="number"
+                          min={0}
+                          max={72}
+                          value={platformCfg.customerUrgentCancelHours ?? 4}
+                          onChange={(e) =>
+                            setPlatformCfg({
+                              ...platformCfg,
+                              customerUrgentCancelHours: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                      <label>
+                        Last-Minute Urgent Cancellation Fee (% within urgent window)
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          value={platformCfg.customerUrgentCancelFeePct ?? 50}
+                          onChange={(e) =>
+                            setPlatformCfg({
+                              ...platformCfg,
+                              customerUrgentCancelFeePct: Number(e.target.value),
                             })
                           }
                         />
@@ -2293,6 +2340,22 @@ export const AdminDashboard: React.FC = () => {
                         />
                         Require explicit Admin Route Approval before publishing
                       </label>
+                    </div>
+                    <div
+                      style={{
+                        marginTop: 14,
+                        padding: '10px 14px',
+                        borderRadius: 10,
+                        background: '#f0fdfa',
+                        border: '1px solid #99f6e4',
+                        fontSize: 12.5,
+                        color: '#0f766e',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Customer Cancellation Fee Preview: Free ({0}%) if ≥ {platformCfg.customerFreeCancelHours ?? 24}h before departure •{' '}
+                      {platformCfg.customerLateCancelFeePct ?? 30}% late fee between {platformCfg.customerUrgentCancelHours ?? 4}h–{platformCfg.customerFreeCancelHours ?? 24}h •{' '}
+                      {platformCfg.customerUrgentCancelFeePct ?? 50}% urgent fee within &lt;{platformCfg.customerUrgentCancelHours ?? 4}h
                     </div>
                     <button
                       className="btn-primary"

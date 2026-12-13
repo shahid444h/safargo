@@ -4376,3 +4376,152 @@ test('Phase 24: Railway Production Readiness (Health, Readiness, Graceful 503, S
     server.close();
   }
 });
+
+test('Phase 25: Admin Configurable Customer Late Cancellation Fee & Tiered Windows', async () => {
+  const localStore = new SafarGoStore();
+  const app = createApp(localStore);
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}/api`;
+
+  try {
+    const adminRes = await fetch(`${base}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@safargo.in', password: ADMIN_PASSWORD }),
+    });
+    const adminToken = ((await adminRes.json()) as { token: string }).token;
+
+    // Set customer late fee from 30% -> 15% and urgent fee from 50% -> 25%
+    const cfgRes = await fetch(`${base}/admin/config`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminToken}`,
+      },
+      body: JSON.stringify({
+        customerFreeCancelHours: 24,
+        customerLateCancelFeePct: 15,
+        customerUrgentCancelHours: 4,
+        customerUrgentCancelFeePct: 25,
+      }),
+    });
+    assert.equal(cfgRes.status, 200);
+    const cfgJson = (await cfgRes.json()) as {
+      config: { customerLateCancelFeePct: number; customerUrgentCancelFeePct: number };
+    };
+    assert.equal(cfgJson.config.customerLateCancelFeePct, 15);
+    assert.equal(cfgJson.config.customerUrgentCancelFeePct, 25);
+
+    // Verify /api/meta reflects custom cancellation policy
+    const metaRes = await fetch(`${base}/meta`);
+    const metaJson = (await metaRes.json()) as {
+      cancellationPolicy: { customerLateCancelFeePct: number; customerUrgentCancelFeePct: number };
+    };
+    assert.equal(metaJson.cancellationPolicy.customerLateCancelFeePct, 15);
+    assert.equal(metaJson.cancellationPolicy.customerUrgentCancelFeePct, 25);
+
+    // Setup operator, passenger, and a trip departing in 10 hours (inside 4h-24h window)
+    const opReg = await fetch(`${base}/operator/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'CancelRule Travels',
+        code: 'CRL',
+        fleetType: 'AC Sleeper',
+        contactEmail: 'crl@safargo.in',
+        loginEmail: 'crl@safargo.in',
+        phone: '+919911003301',
+        licenseNumber: 'TS-CRL-2026',
+        password: 'password123',
+      }),
+    });
+    const opId = ((await opReg.json()) as { operator: { id: string } }).operator.id;
+    await fetch(`${base}/admin/operators/${opId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ accountStatus: 'active' }),
+    });
+    const opLogin = await fetch(`${base}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier: 'crl@safargo.in', password: 'password123' }),
+    });
+    const opTok = ((await opLogin.json()) as { token: string }).token;
+    const rtRes = await fetch(`${base}/operator/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opTok}` },
+      body: JSON.stringify({
+        origin: 'Hyderabad',
+        originTerminal: 'MGBS',
+        destination: 'Pune',
+        destinationTerminal: 'Wakad',
+        basePrice: 1000,
+        busNumber: 'TS-CRL-1',
+        autoPublishSchedule: true,
+        departureTime: new Date(Date.now() + 10 * 3_600_000).toISOString(),
+        repeatDays: 1,
+      }),
+    });
+    const schId = ((await rtRes.json()) as { schedule: { id: string } }).schedule.id;
+
+    const paxReg = await fetch(`${base}/auth/passenger/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'FeeTester',
+        email: 'feetest@safargo.in',
+        phone: '+919911003302',
+        password: 'password123',
+      }),
+    });
+    const paxTok = ((await paxReg.json()) as { token: string }).token;
+
+    const bkRes = await fetch(`${base}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${paxTok}` },
+      body: JSON.stringify({
+        sessionId: 'crl-sess',
+        scheduleId: schId,
+        outboundSeats: ['1A'],
+        passengerName: 'FeeTester',
+        passengerEmail: 'feetest@safargo.in',
+        passengerPhone: '+919911003302',
+        seatPassengers: [
+          { seat: '1A', name: 'FeeTester', email: 'feetest@safargo.in', phone: '+919911003302' },
+        ],
+        paymentMethod: 'upi',
+      }),
+    });
+    const bk = ((await bkRes.json()) as { booking: { id: string; totalPaid: number } }).booking;
+    assert.equal(bkRes.status, 201);
+
+    // Preview must show Admin-configured 15% (not hardcoded 30%)
+    const prevRes = await fetch(`${base}/bookings/${bk.id}/cancellation-preview`, {
+      headers: { Authorization: `Bearer ${paxTok}` },
+    });
+    const prevJson = (await prevRes.json()) as {
+      feePercent: number;
+      cancellationFee: number;
+      policySummary: string;
+    };
+    assert.equal(prevJson.feePercent, 15);
+    assert.equal(prevJson.cancellationFee, Math.round(bk.totalPaid * 0.15));
+    assert.ok(prevJson.policySummary.includes('15%'));
+
+    // Actual cancellation must apply Admin-configured 15%
+    const cancelRes = await fetch(`${base}/bookings/${bk.id}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${paxTok}` },
+      body: JSON.stringify({ reason: 'Schedule conflict' }),
+    });
+    const cancelJson = (await cancelRes.json()) as {
+      booking: { cancellationFee: number; refundAmount: number };
+    };
+    assert.equal(cancelRes.status, 200);
+    assert.equal(cancelJson.booking.cancellationFee, Math.round(bk.totalPaid * 0.15));
+  } finally {
+    server.close();
+  }
+});

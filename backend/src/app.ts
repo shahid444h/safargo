@@ -236,6 +236,12 @@ export function createApp(
         .map(sanitizeOperator),
       promos: store.promos.filter((p) => p.active),
       rewards: store.rewards,
+      cancellationPolicy: {
+        customerFreeCancelHours: store.platformConfig.customerFreeCancelHours,
+        customerLateCancelFeePct: store.platformConfig.customerLateCancelFeePct,
+        customerUrgentCancelHours: store.platformConfig.customerUrgentCancelHours,
+        customerUrgentCancelFeePct: store.platformConfig.customerUrgentCancelFeePct,
+      },
     });
   });
 

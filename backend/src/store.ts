@@ -88,6 +88,9 @@ import {
 export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   holdDurationSeconds: 300,
   customerFreeCancelHours: 24,
+  customerLateCancelFeePct: 30,
+  customerUrgentCancelHours: 4,
+  customerUrgentCancelFeePct: 50,
   operatorCutoffHours: 24,
   operatorCancelRuleMode: 'at_least_24h_before',
   lateOperatorPenaltyPct: 25,
@@ -2939,20 +2942,59 @@ export class SafarGoStore {
       .slice(0, 6);
   }
 
+  private computeCustomerCancellationPolicy(
+    hoursToDeparture: number,
+    totalPaid: number,
+    waiveFee = false
+  ): {
+    freeHrs: number;
+    urgentHrs: number;
+    isPenaltyFree: boolean;
+    feePercent: number;
+    cancellationFee: number;
+    refundAmount: number;
+  } {
+    const freeHrs = this.platformConfig.customerFreeCancelHours ?? 24;
+    const urgentHrs = Math.min(freeHrs, this.platformConfig.customerUrgentCancelHours ?? 4);
+    const latePct = this.platformConfig.customerLateCancelFeePct ?? 30;
+    const urgentPct = this.platformConfig.customerUrgentCancelFeePct ?? 50;
+    const isPenaltyFree = waiveFee || hoursToDeparture >= freeHrs;
+    const feePercent = isPenaltyFree
+      ? 0
+      : hoursToDeparture >= urgentHrs
+        ? latePct
+        : urgentPct;
+    const cancellationFee = Math.round((totalPaid * feePercent) / 100);
+    const refundAmount = Math.max(0, totalPaid - cancellationFee);
+    return {
+      freeHrs,
+      urgentHrs,
+      isPenaltyFree,
+      feePercent,
+      cancellationFee,
+      refundAmount,
+    };
+  }
+
   public getBookingCancellationPreview(bookingId: string, preferredDate?: string) {
     const booking = this.bookings.find((b) => b.id === bookingId);
     if (!booking) throw new Error('Booking not found');
     const hoursToDeparture =
       (new Date(booking.outbound.departureTime).getTime() - Date.now()) / 3_600_000;
-    const isPenaltyFree24h =
-      hoursToDeparture >= (this.platformConfig.customerFreeCancelHours || 24);
-    const feePercent = isPenaltyFree24h ? 0 : hoursToDeparture >= 4 ? 30 : 50;
-    const cancellationFee = Math.round((booking.totalPaid * feePercent) / 100);
-    const refundAmount = Math.max(0, booking.totalPaid - cancellationFee);
+    const {
+      freeHrs,
+      isPenaltyFree: isPenaltyFree24h,
+      feePercent,
+      cancellationFee,
+      refundAmount,
+    } = this.computeCustomerCancellationPolicy(hoursToDeparture, booking.totalPaid);
     const alternatives = this.findAlternativeSchedules(
       booking.outbound.scheduleId,
       preferredDate
     );
+    const cur =
+      this.schedules.find((s) => s.id === booking.outbound.scheduleId)?.currency ||
+      'INR';
     return {
       bookingId: booking.id,
       pnr: booking.pnr,
@@ -2963,8 +3005,10 @@ export class SafarGoStore {
       cancellationFee,
       refundAmount,
       policySummary: isPenaltyFree24h
-        ? '24+ hours before departure: No extra cancellation fee (100% refund).'
-        : `Within 24 hours of departure: ${feePercent}% late cancellation fee (INR ${cancellationFee}) applies. Net refund: INR ${refundAmount}.`,
+        ? `${freeHrs}+ hours before departure: No extra cancellation fee (100% refund).`
+        : feePercent === 0
+          ? `Within ${freeHrs} hours of departure: ${cur} 0 cancellation fee configured (100% refund).`
+          : `Within ${freeHrs} hours of departure: ${feePercent}% late cancellation fee (${cur} ${cancellationFee}) applies. Net refund: ${cur} ${refundAmount}.`,
       alternatives,
     };
   }
@@ -3000,16 +3044,16 @@ export class SafarGoStore {
 
     const hoursToDep =
       (new Date(booking.outbound.departureTime).getTime() - Date.now()) / 3_600_000;
-    const freeHrs = this.platformConfig.customerFreeCancelHours || 24;
-    const feePercent = options?.waiveFee
-      ? 0
-      : hoursToDep >= freeHrs
-        ? 0
-        : hoursToDep >= 4
-          ? 30
-          : 50;
-    const cancellationFee = Math.round((booking.totalPaid * feePercent) / 100);
-    const refundAmount = Math.max(1, booking.totalPaid - cancellationFee);
+    const {
+      freeHrs,
+      cancellationFee,
+      refundAmount: rawRefundAmount,
+    } = this.computeCustomerCancellationPolicy(
+      hoursToDep,
+      booking.totalPaid,
+      Boolean(options?.waiveFee)
+    );
+    const refundAmount = Math.max(1, rawRefundAmount);
 
     this.bookedSeatsMap[booking.outbound.scheduleId] = (
       this.bookedSeatsMap[booking.outbound.scheduleId] ?? []
@@ -5738,6 +5782,24 @@ export class SafarGoStore {
         Math.min(168, Number(patch.customerFreeCancelHours))
       );
     }
+    if (patch.customerLateCancelFeePct !== undefined) {
+      this.platformConfig.customerLateCancelFeePct = Math.max(
+        0,
+        Math.min(100, Number(patch.customerLateCancelFeePct))
+      );
+    }
+    if (patch.customerUrgentCancelHours !== undefined) {
+      this.platformConfig.customerUrgentCancelHours = Math.max(
+        0,
+        Math.min(72, Number(patch.customerUrgentCancelHours))
+      );
+    }
+    if (patch.customerUrgentCancelFeePct !== undefined) {
+      this.platformConfig.customerUrgentCancelFeePct = Math.max(
+        0,
+        Math.min(100, Number(patch.customerUrgentCancelFeePct))
+      );
+    }
     if (patch.operatorCutoffHours !== undefined) {
       this.platformConfig.operatorCutoffHours = Math.max(
         1,
@@ -5794,7 +5856,7 @@ export class SafarGoStore {
       'update_platform_config',
       'config',
       'global',
-      `Updated config: commission=${this.platformConfig.commissionRatePct}%, hold=${this.platformConfig.holdDurationSeconds}s, cancel=${this.platformConfig.customerFreeCancelHours}h, agentAdvance=${this.platformConfig.agentMinAdvanceHours}h`
+      `Updated config: commission=${this.platformConfig.commissionRatePct}%, hold=${this.platformConfig.holdDurationSeconds}s, cancel=${this.platformConfig.customerFreeCancelHours}h (${this.platformConfig.customerLateCancelFeePct}% late / ${this.platformConfig.customerUrgentCancelFeePct}% <${this.platformConfig.customerUrgentCancelHours}h), agentAdvance=${this.platformConfig.agentMinAdvanceHours}h`
     );
     this.bumpSync();
     return { ...this.platformConfig };
