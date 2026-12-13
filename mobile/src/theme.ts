@@ -1,0 +1,33 @@
+export const COLORS = {
+  navy: '#0B1324',
+  navyLight: '#131F38',
+  primary: '#0F766E',
+  primaryDark: '#0A5852',
+  primaryLight: '#CCFBF1',
+  accent: '#10B981',
+  amber: '#F59E0B',
+  amberLight: '#FEF3C7',
+  danger: '#EF4444',
+  dangerLight: '#FEE2E2',
+  bg: '#F4F6F9',
+  card: '#FFFFFF',
+  border: '#E2E8F0',
+  text: '#0F172A',
+  textMuted: '#64748B',
+  seatAvailable: '#FFFFFF',
+  seatSelected: '#0F766E',
+  seatReserved: '#FDE68A',
+  seatBooked: '#E2E8F0',
+  sleeperBg: '#EEF2FF',
+  sleeperBorder: '#6366F1',
+  semiBg: '#E0F2FE',
+  semiBorder: '#0284C7',
+};
+
+export const SHADOW = {
+  shadowColor: '#0B1324',
+  shadowOffset: { width: 0, height: 6 },
+  shadowOpacity: 0.08,
+  shadowRadius: 14,
+  elevation: 4,
+};

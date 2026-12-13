@@ -1,0 +1,448 @@
+import fs from 'fs';
+import nodemailer from 'nodemailer';
+import path from 'path';
+
+export interface VerificationDispatch {
+  id: string;
+  channel: 'sms' | 'email';
+  target: string;
+  purpose:
+    | 'register_mobile'
+    | 'login_otp'
+    | 'verify_email'
+    | 'reset_password'
+    | 'operator_signup'
+    | 'operator_login_otp';
+  subject: string;
+  expiresAt: string;
+  createdAt: string;
+  provider: 'twilio_verify' | 'twilio' | 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  // Stored ONLY in local sandbox file when no live external gateway is configured;
+  // never written to stdout logs or returned in HTTP responses.
+  code: string;
+}
+
+const OUTBOX_FILE = path.resolve(__dirname, '../data/sandbox-verification-outbox.json');
+
+export function maskTarget(target: string, channel: 'sms' | 'email'): string {
+  if (channel === 'email' || target.includes('@')) {
+    const [local = '', domain = ''] = target.split('@');
+    const vis = local.slice(0, Math.min(2, local.length));
+    return `${vis}${'*'.repeat(Math.max(2, local.length - vis.length))}@${domain}`;
+  }
+  const clean = target.trim();
+  if (clean.length <= 6) return clean;
+  return `${clean.slice(0, 4)} ${'*'.repeat(Math.max(3, clean.length - 6))}${clean.slice(-2)}`;
+}
+
+export function getConfiguredSmsProvider(): 'twilio_verify' | 'twilio' | 'sandbox_outbox' {
+  if (
+    process.env.TWILIO_ACCOUNT_SID &&
+    process.env.TWILIO_AUTH_TOKEN &&
+    process.env.TWILIO_VERIFY_SERVICE_SID
+  ) {
+    return 'twilio_verify';
+  }
+  if (
+    process.env.TWILIO_ACCOUNT_SID &&
+    process.env.TWILIO_AUTH_TOKEN &&
+    (process.env.TWILIO_FROM_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
+  ) {
+    return 'twilio';
+  }
+  return 'sandbox_outbox';
+}
+
+export function getConfiguredEmailProvider(): 'smtp' | 'email_webhook' | 'sandbox_outbox' {
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    return 'smtp';
+  }
+  if (process.env.SAFARGO_EMAIL_WEBHOOK_URL) {
+    return 'email_webhook';
+  }
+  return 'sandbox_outbox';
+}
+
+export async function dispatchVerificationCode(payload: {
+  channel: 'sms' | 'email';
+  target: string;
+  purpose: VerificationDispatch['purpose'];
+  code: string;
+  expiresAt: string;
+  writeSandbox?: boolean;
+}): Promise<'twilio_verify' | 'twilio' | 'smtp' | 'email_webhook' | 'sandbox_outbox'> {
+  const { channel, target, purpose, code, expiresAt, writeSandbox = true } = payload;
+
+  const subjectMap: Record<VerificationDispatch['purpose'], string> = {
+    register_mobile: 'SafarGo Mobile Verification Code',
+    login_otp: 'SafarGo Sign-In Verification Code',
+    verify_email: 'SafarGo Email Verification Code',
+    reset_password: 'SafarGo Password Reset Code',
+    operator_signup: 'SafarGo Operator Dispatch Verification Code',
+    operator_login_otp: 'SafarGo Operator Sign-In Code',
+  };
+  const subject = subjectMap[purpose];
+  const messageText = `Your SafarGo verification code is ${code}. It expires in 5 minutes. Do not share this code with anyone.`;
+
+  // 1. Live Twilio Verify v2 Service (Recommended: works without a Twilio From number across SA +966 & IN +91)
+  if (
+    channel === 'sms' &&
+    process.env.TWILIO_ACCOUNT_SID &&
+    process.env.TWILIO_AUTH_TOKEN &&
+    process.env.TWILIO_VERIFY_SERVICE_SID
+  ) {
+    const sid = process.env.TWILIO_ACCOUNT_SID.trim();
+    const token = process.env.TWILIO_AUTH_TOKEN.trim();
+    const serviceSid = process.env.TWILIO_VERIFY_SERVICE_SID.trim();
+    const form = new URLSearchParams({
+      To: target,
+      Channel: 'sms',
+    });
+
+    const res = await fetch(
+      `https://verify.twilio.com/v2/Services/${encodeURIComponent(serviceSid)}/Verifications`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      }
+    );
+    const body = (await res.json().catch(() => ({}))) as {
+      sid?: string;
+      status?: string;
+      code?: number;
+      message?: string;
+    };
+    if (!res.ok) {
+      throw new Error(
+        `Twilio Verify failed${body.code ? ` (${body.code})` : ''}: ${body.message || `HTTP ${res.status}`}`
+      );
+    }
+    return 'twilio_verify';
+  }
+
+  // 2. Live Twilio Programmable SMS Gateway (Saudi +966, India +91 & International)
+  if (
+    channel === 'sms' &&
+    process.env.TWILIO_ACCOUNT_SID &&
+    process.env.TWILIO_AUTH_TOKEN &&
+    (process.env.TWILIO_FROM_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
+  ) {
+    const sid = process.env.TWILIO_ACCOUNT_SID.trim();
+    const token = process.env.TWILIO_AUTH_TOKEN.trim();
+    const form = new URLSearchParams({
+      To: target,
+      Body: messageText,
+    });
+    if (process.env.TWILIO_MESSAGING_SERVICE_SID?.trim()) {
+      form.set('MessagingServiceSid', process.env.TWILIO_MESSAGING_SERVICE_SID.trim());
+    } else if (process.env.TWILIO_FROM_NUMBER?.trim()) {
+      form.set('From', process.env.TWILIO_FROM_NUMBER.trim());
+    }
+
+    const res = await fetch(
+      `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      }
+    );
+    const body = (await res.json().catch(() => ({}))) as {
+      sid?: string;
+      code?: number;
+      message?: string;
+    };
+    if (!res.ok) {
+      throw new Error(
+        `Twilio SMS failed${body.code ? ` (${body.code})` : ''}: ${body.message || `HTTP ${res.status}`}`
+      );
+    }
+    return 'twilio';
+  }
+
+  // 3. Live SMTP Email (Gmail / Resend / Brevo / Zoho / Custom SMTP)
+  if (channel === 'email' && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    const user = process.env.SMTP_USER.trim();
+    const pass = process.env.SMTP_PASS.trim();
+    const host =
+      process.env.SMTP_HOST?.trim() ||
+      (user.toLowerCase().endsWith('@gmail.com') ? 'smtp.gmail.com' : '');
+    const port = Number(process.env.SMTP_PORT || 465);
+    const secure = process.env.SMTP_SECURE
+      ? process.env.SMTP_SECURE === 'true'
+      : port === 465;
+    const rawFrom = process.env.SMTP_FROM?.trim();
+    const fromAddr = rawFrom
+      ? rawFrom.includes('@')
+        ? rawFrom
+        : `${rawFrom} <${user}>`
+      : `SafarGo <${user}>`;
+
+    if (!host) {
+      throw new Error('SMTP_HOST is required in backend/.env for custom email domains.');
+    }
+
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: { user, pass },
+    });
+
+    const msgRef = Math.random().toString(36).slice(2, 6).toUpperCase();
+    // Unique subject ref prevents Gmail from grouping/hiding new OTPs inside older filtered threads
+    const info = await transporter.sendMail({
+      from: fromAddr,
+      to: target,
+      subject: `${subject} (#${msgRef})`,
+      text: `Hello,\n\nYour SafarGo verification code is ${code}.\nPlease enter this 6-digit code in the SafarGo app (valid for 5 minutes).\n\nReference: #${msgRef}`,
+    });
+    if (info.rejected && info.rejected.length > 0) {
+      throw new Error(`SMTP rejected recipient: ${info.rejected.join(', ')}`);
+    }
+    console.info(
+      `[SafarGo SMTP] delivered ref=#${msgRef} to=${maskTarget(target, 'email')} from=${fromAddr} resp="${info.response}"`
+    );
+    return 'smtp';
+  }
+
+  // 4. Optional custom Email webhook (e.g. Resend / SendGrid HTTP relay)
+  if (channel === 'email' && process.env.SAFARGO_EMAIL_WEBHOOK_URL) {
+    try {
+      const res = await fetch(process.env.SAFARGO_EMAIL_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: target, subject, code, purpose, text: messageText }),
+      });
+      if (res.ok) return 'email_webhook';
+    } catch {
+      // Fall through
+    }
+  }
+
+  // 4. Local server-side outbox file for local/offline verification testing
+  //    (disabled in unit tests when writeSandbox=false; never sent over HTTP or stdout logs)
+  if (writeSandbox && process.env.NODE_ENV !== 'production') {
+    try {
+      fs.mkdirSync(path.dirname(OUTBOX_FILE), { recursive: true });
+      let existing: VerificationDispatch[] = [];
+      if (fs.existsSync(OUTBOX_FILE)) {
+        try {
+          existing = JSON.parse(fs.readFileSync(OUTBOX_FILE, 'utf8'));
+          if (!Array.isArray(existing)) existing = [];
+        } catch {
+          existing = [];
+        }
+      }
+      existing.unshift({
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        channel,
+        target,
+        purpose,
+        subject,
+        expiresAt,
+        createdAt: new Date().toISOString(),
+        provider: 'sandbox_outbox',
+        code,
+      });
+      fs.writeFileSync(OUTBOX_FILE, JSON.stringify(existing.slice(0, 50), null, 2), 'utf8');
+    } catch {
+      // non-fatal
+    }
+  }
+
+  return 'sandbox_outbox';
+}
+
+export async function checkTwilioVerificationCode(
+  target: string,
+  code: string
+): Promise<boolean> {
+  const sid = process.env.TWILIO_ACCOUNT_SID?.trim();
+  const token = process.env.TWILIO_AUTH_TOKEN?.trim();
+  const serviceSid = process.env.TWILIO_VERIFY_SERVICE_SID?.trim();
+  if (!sid || !token || !serviceSid) {
+    throw new Error('Twilio Verify service is not configured.');
+  }
+
+  const form = new URLSearchParams({
+    To: target,
+    Code: code,
+  });
+
+  const res = await fetch(
+    `https://verify.twilio.com/v2/Services/${encodeURIComponent(serviceSid)}/VerificationCheck`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${sid}:${token}`).toString('base64')}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: form.toString(),
+    }
+  );
+  const body = (await res.json().catch(() => ({}))) as {
+    status?: string;
+    valid?: boolean;
+    code?: number;
+    message?: string;
+  };
+
+  if (res.status === 404) {
+    const err = new Error('Verification code expired or not found. Please request a new OTP.');
+    (err as any).status = 410;
+    throw err;
+  }
+  if (res.status === 429) {
+    const err = new Error('Too many verification attempts. Please request a new OTP.');
+    (err as any).status = 429;
+    throw err;
+  }
+  if (!res.ok) {
+    throw new Error(
+      `Twilio Verify check failed${body.code ? ` (${body.code})` : ''}: ${body.message || `HTTP ${res.status}`}`
+    );
+  }
+  return Boolean(body.valid || body.status === 'approved');
+}
+
+export async function sendOnboardingConfirmationEmail(payload: {
+  to: string;
+  passengerName: string;
+  bookingId?: string;
+  pnr: string;
+  seat: string;
+  operatorName: string;
+  busNumber: string;
+  route: string;
+  boardingPoint: string;
+  checkedInAt: string;
+  checkInLocation?: string;
+  writeSandbox?: boolean;
+}): Promise<{
+  sent: boolean;
+  provider: 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  subject: string;
+  message: string;
+}> {
+  const {
+    to,
+    passengerName,
+    bookingId,
+    pnr,
+    seat,
+    operatorName,
+    busNumber,
+    route,
+    boardingPoint,
+    checkedInAt,
+    checkInLocation,
+    writeSandbox = true,
+  } = payload;
+  const cleanTo = (to || '').trim();
+  const onboardingLocation = (checkInLocation || boardingPoint || 'Boarding Terminal').trim();
+  const subject = 'SafarGo – Passenger Successfully Onboarded';
+  const message =
+    `Hello ${passengerName},\n\n` +
+    `You have successfully onboarded your SafarGo bus.\n\n` +
+    `Booking ID: ${bookingId || pnr}\n` +
+    `Booking Reference (PNR): ${pnr}\n` +
+    `Seat Number: ${seat}\n` +
+    `Bus & Operator: ${operatorName} (${busNumber})\n` +
+    `Route: ${route}\n` +
+    `Boarding Point: ${boardingPoint}\n` +
+    `Onboarding Date & Time: ${new Date(checkedInAt).toLocaleString()}\n` +
+    `Onboarding Location: ${onboardingLocation}\n\n` +
+    `Have a safe journey with SafarGo!\n`;
+
+  if (!cleanTo || !cleanTo.includes('@')) {
+    return { sent: false, provider: 'sandbox_outbox', subject, message };
+  }
+
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+    const user = process.env.SMTP_USER.trim();
+    const pass = process.env.SMTP_PASS.trim();
+    const host =
+      process.env.SMTP_HOST?.trim() ||
+      (user.toLowerCase().endsWith('@gmail.com') ? 'smtp.gmail.com' : '');
+    const port = Number(process.env.SMTP_PORT || 465);
+    const secure = process.env.SMTP_SECURE
+      ? process.env.SMTP_SECURE === 'true'
+      : port === 465;
+    const rawFrom = process.env.SMTP_FROM?.trim();
+    const fromAddr = rawFrom
+      ? rawFrom.includes('@')
+        ? rawFrom
+        : `${rawFrom} <${user}>`
+      : `SafarGo <${user}>`;
+
+    if (host) {
+      const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure,
+        auth: { user, pass },
+      });
+      const info = await transporter.sendMail({
+        from: fromAddr,
+        to: cleanTo,
+        subject,
+        text: message,
+      });
+      if (info.rejected && info.rejected.length > 0) {
+        throw new Error(`SMTP rejected onboarding email: ${info.rejected.join(', ')}`);
+      }
+      return { sent: true, provider: 'smtp', subject, message };
+    }
+  }
+
+  if (process.env.SAFARGO_EMAIL_WEBHOOK_URL) {
+    try {
+      const res = await fetch(process.env.SAFARGO_EMAIL_WEBHOOK_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ to: cleanTo, subject, text: message, purpose: 'onboarding_confirmed' }),
+      });
+      if (res.ok) return { sent: true, provider: 'email_webhook', subject, message };
+    } catch {
+      // fall through
+    }
+  }
+
+  if (writeSandbox && process.env.NODE_ENV !== 'production') {
+    try {
+      fs.mkdirSync(path.dirname(OUTBOX_FILE), { recursive: true });
+      let existing: any[] = [];
+      if (fs.existsSync(OUTBOX_FILE)) {
+        try {
+          existing = JSON.parse(fs.readFileSync(OUTBOX_FILE, 'utf8'));
+          if (!Array.isArray(existing)) existing = [];
+        } catch {
+          existing = [];
+        }
+      }
+      existing.unshift({
+        id: `onboard-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        channel: 'email',
+        target: cleanTo,
+        purpose: 'onboarding_confirmed',
+        subject,
+        message,
+        createdAt: new Date().toISOString(),
+        provider: 'sandbox_outbox',
+      });
+      fs.writeFileSync(OUTBOX_FILE, JSON.stringify(existing.slice(0, 50), null, 2), 'utf8');
+    } catch {
+      // non-fatal
+    }
+  }
+
+  return { sent: true, provider: 'sandbox_outbox', subject, message };
+}

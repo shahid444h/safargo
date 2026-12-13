@@ -1,0 +1,23 @@
+# Dependencies & Build Artifacts
+node_modules/
+dist/
+dist-ssr/
+.expo/
+*.tsbuildinfo
+
+# Secrets & Environment Files (NEVER commit real secrets)
+.env
+.env.local
+.env.production
+.env.*.local
+backend/.env
+web/.env
+mobile/.env
+
+# Ephemeral Runtime Data & Local Uploads
+backend/data/*.json
+backend/data/*.json.tmp
+backend/data/uploads/
+*.log
+npm-debug.log*
+.DS_Store

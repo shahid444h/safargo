@@ -1,0 +1,125 @@
+export type SupportedLang = 'en' | 'hi' | 'ar';
+
+export const CUSTOMER_TRANSLATIONS: Record<SupportedLang, Record<string, string>> = {
+  en: {
+    tagline: 'Simply. Tap. Book. Go.',
+    bookBuses: 'Book Buses',
+    myBookings: 'My Bookings',
+    signInJoin: 'Sign In / Join',
+    oneWay: 'One-Way',
+    roundTrip: 'Round Trip',
+    fromCity: 'From City',
+    toCity: 'To City',
+    journeyDate: 'Journey Date',
+    returnDate: 'Return Date',
+    passengers: 'Passengers',
+    searchLiveBuses: 'Search Live Buses',
+    heroTitle: 'Compare Operators, Pick Your Exact Seat, Go.',
+    heroSub:
+      'Search city-wide terminals in seconds, inspect upper & lower decks with live seat holds, and receive individual boarding QR passes.',
+    popularCorridors: 'Popular Bus Corridors',
+    recentSearches: 'Recently Searched Routes',
+    favoriteRoutes: 'Favorite Routes',
+    selectSeats: 'Select Seats',
+    selectReturnBus: 'Select Return Bus',
+    continueBoarding: 'Continue to Boarding & Dropping',
+    modifySearch: 'Modify Search',
+    filters: 'Filters',
+    clearAll: 'Clear All',
+    help: 'Help',
+    operatorPortal: 'Operator Portal ↗',
+    activeOffers: 'Active Bus Offers & Promo Coupons',
+    copyCoupon: 'Copy Coupon Code',
+    viewLiveBuses: 'View Live Buses →',
+    verifiedOpsTitle: 'Verified Bus Operators',
+    atomicHoldsTitle: '5-Min Atomic Seat Holds',
+    loyaltyQrTitle: 'Loyalty Points & Per-Seat QRs',
+    support247Title: '24/7 Passenger Support',
+  },
+  hi: {
+    tagline: 'आसान बुकिंग। बस। बुक। गो।',
+    bookBuses: 'बस बुक करें',
+    myBookings: 'मेरी बुकिंग',
+    signInJoin: 'साइन इन / जुड़ें',
+    oneWay: 'एक तरफा',
+    roundTrip: 'आना-जाना',
+    fromCity: 'प्रस्थान शहर',
+    toCity: 'गंतव्य शहर',
+    journeyDate: 'यात्रा तिथि',
+    returnDate: 'वापसी तिथि',
+    passengers: 'यात्री',
+    searchLiveBuses: 'लाइव बसें खोजें',
+    heroTitle: 'ऑपरेटरों की तुलना करें, अपनी सीट चुनें और निकलें।',
+    heroSub:
+      'शहर-स्तरीय बस अड्डों को सेकंडों में खोजें, लाइव सीट लॉक के साथ सीट चुनें और प्रत्येक यात्री के लिए अलग QR पास पाएं।',
+    popularCorridors: 'लोकप्रिय बस मार्ग',
+    recentSearches: 'हाल की खोजें',
+    favoriteRoutes: 'पसंदीदा मार्ग',
+    selectSeats: 'सीट चुनें',
+    selectReturnBus: 'वापसी बस चुनें',
+    continueBoarding: 'बोर्डिंग और ड्रॉपिंग पर जाएं',
+    modifySearch: 'खोज बदलें',
+    filters: 'फ़िल्टर',
+    clearAll: 'सब हटाएं',
+    help: 'सहायता',
+    operatorPortal: 'ऑपरेटर पोर्टल ↗',
+    activeOffers: 'सक्रिय बस ऑफ़र और कूपन',
+    copyCoupon: 'कूपन कोड कॉपी करें',
+    viewLiveBuses: 'लाइव बसें देखें →',
+    verifiedOpsTitle: 'सत्यापित बस ऑपरेटर',
+    atomicHoldsTitle: '5-मिनट सीट लॉक सुरक्षा',
+    loyaltyQrTitle: 'लॉयल्टी पॉइंट और प्रति-सीट QR',
+    support247Title: '24/7 यात्री सहायता',
+  },
+  ar: {
+    tagline: 'ببساطة. اختر. احجز. انطلق.',
+    bookBuses: 'حجز الحافلات',
+    myBookings: 'حجوزاتي',
+    signInJoin: 'دخول / تسجيل',
+    oneWay: 'ذهاب فقط',
+    roundTrip: 'ذهاب وعودة',
+    fromCity: 'مدينة المغادرة',
+    toCity: 'مدينة الوصول',
+    journeyDate: 'تاريخ السفر',
+    returnDate: 'تاريخ العودة',
+    passengers: 'الركاب',
+    searchLiveBuses: 'ابحث عن الحافلات المباشرة',
+    heroTitle: 'قارن الشركات، اختر مقعدك بدقة، وانطلق.',
+    heroSub:
+      'ابحث في محطات المدن خلال ثوانٍ، واستعرض الطابقين مع حجز مؤقت للمقاعد وتذاكر QR مستقلة لكل راكب.',
+    popularCorridors: 'أشهر خطوط السفر',
+    recentSearches: 'عمليات البحث الأخيرة',
+    favoriteRoutes: 'المسارات المفضلة',
+    selectSeats: 'اختر المقاعد',
+    selectReturnBus: 'اختر حافلة العودة',
+    continueBoarding: 'متابعة نقاط الصعود والنزول',
+    modifySearch: 'تعديل البحث',
+    filters: 'تصفية',
+    clearAll: 'مسح الكل',
+    help: 'مساعدة',
+    operatorPortal: 'بوابة المشغل ↗',
+    activeOffers: 'العروض وأكواد الخصم النشطة',
+    copyCoupon: 'نسخ كود الخصم',
+    viewLiveBuses: 'عرض الحافلات المباشرة ←',
+    verifiedOpsTitle: 'شركات نقل معتمدة',
+    atomicHoldsTitle: 'حجز مقاعد فوري لمدة 5 دقائق',
+    loyaltyQrTitle: 'نقاط الولاء وتذاكر QR لكل مقعد',
+    support247Title: 'دعم المسافرين على مدار الساعة',
+  },
+};
+
+export function translateCustomer(lang: SupportedLang, key: string): string {
+  return CUSTOMER_TRANSLATIONS[lang]?.[key] || CUSTOMER_TRANSLATIONS.en[key] || key;
+}
+
+export function formatLocalizedDateTime(iso: string, lang: SupportedLang): string {
+  const locale = lang === 'ar' ? 'ar-SA' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+  try {
+    return new Intl.DateTimeFormat(locale, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    }).format(new Date(iso));
+  } catch {
+    return new Date(iso).toLocaleString();
+  }
+}
