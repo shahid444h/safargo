@@ -33,6 +33,14 @@ export const MyBookingsPage: React.FC = () => {
   const [cancelReason, setCancelReason] = useState('');
   const [cancelCategory, setCancelCategory] = useState('Change of plans');
   const [cancelling, setCancelling] = useState(false);
+  const [postCancelAlternatives, setPostCancelAlternatives] = useState<{
+    pnr: string;
+    origin: string;
+    destination: string;
+    refundAmount: number;
+    refundStatus?: string;
+    alternatives: any[];
+  } | null>(null);
 
   const [reviewTarget, setReviewTarget] = useState<any>(null);
   const [reviewRating, setReviewRating] = useState(5);
@@ -92,6 +100,29 @@ export const MyBookingsPage: React.FC = () => {
     );
   }
 
+  const openAlternativeTrip = (alt: any, fallbackOrigin?: string, fallbackDestination?: string) => {
+    const depDate = String(alt.departureTime || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+    setCancelTarget(null);
+    setPostCancelAlternatives(null);
+    updateDraft({
+      tripType: 'one-way',
+      selectingLeg: 'outbound',
+      searchFrom: alt.origin || fallbackOrigin || '',
+      searchTo: alt.destination || fallbackDestination || '',
+      searchDate: depDate,
+      schedule: alt,
+      seatLayout: [],
+      interiorMeta: null,
+      selectedSeats: [],
+      hold: null,
+      boardingPoint: '',
+      droppingPoint: '',
+      paymentOrder: null,
+      confirmedBooking: null,
+    });
+    navigate('seats', { scheduleId: alt.id });
+  };
+
   const openCancelDialog = async (b: any) => {
     setCancelTarget(b);
     setCancelPreview(null);
@@ -115,9 +146,18 @@ export const MyBookingsPage: React.FC = () => {
         reason: cancelReason.trim(),
         category: cancelCategory,
       });
+      const cancelledTarget = cancelTarget;
       await refreshCustomerData();
       setCancelTarget(null);
       setCancelReason('');
+      setPostCancelAlternatives({
+        pnr: cancelledTarget.pnr,
+        origin: cancelledTarget.outbound?.origin || cancelledTarget.origin || '',
+        destination: cancelledTarget.outbound?.destination || cancelledTarget.destination || '',
+        refundAmount: res.booking.refundAmount ?? 0,
+        refundStatus: res.booking.refundStatus,
+        alternatives: Array.isArray(res.alternatives) ? res.alternatives : [],
+      });
       showToast(
         res.booking.refundStatus === 'refunded'
           ? `Booking cancelled. Refund ₹${res.booking.refundAmount} processed.`
@@ -657,6 +697,63 @@ export const MyBookingsPage: React.FC = () => {
               style={{ width: '100%', padding: 10, borderRadius: 10, border: '1px solid var(--border)', marginBottom: 14 }}
             />
 
+            {cancelPreview?.alternatives?.length > 0 && (
+              <div style={{ marginBottom: 14 }}>
+                <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 6, color: '#0F766E' }}>
+                  Suggested Alternative Buses ({cancelPreview.alternatives.length}) — Click to Switch & Book
+                </div>
+                <div style={{ display: 'grid', gap: 8, maxHeight: 160, overflowY: 'auto' }}>
+                  {cancelPreview.alternatives.slice(0, 3).map((alt: any) => (
+                    <button
+                      key={alt.id}
+                      type="button"
+                      onClick={() =>
+                        openAlternativeTrip(
+                          alt,
+                          cancelTarget.outbound?.origin,
+                          cancelTarget.outbound?.destination
+                        )
+                      }
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        border: '1px solid var(--border)',
+                        background: 'var(--surface-soft)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {alt.busImages?.[0] && (
+                        <img
+                          src={alt.busImages[0]}
+                          alt={alt.busName}
+                          style={{ width: 48, height: 34, objectFit: 'cover', borderRadius: 6, flexShrink: 0 }}
+                        />
+                      )}
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontWeight: 800, fontSize: 12.5, color: 'var(--text-main)' }}>
+                          {alt.operator?.name || alt.busName} • {alt.busClass}
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          {new Date(alt.departureTime).toLocaleString([], {
+                            dateStyle: 'medium',
+                            timeStyle: 'short',
+                          })}{' '}
+                          • {alt.availableSeats} seats left
+                        </div>
+                      </div>
+                      <span style={{ fontWeight: 800, fontSize: 12.5, color: '#0F766E', whiteSpace: 'nowrap' }}>
+                        {formatPrice(alt.price, alt.currency)} →
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
               <button className="btn-outline" onClick={() => setCancelTarget(null)}>
                 Keep Ticket
@@ -668,6 +765,142 @@ export const MyBookingsPage: React.FC = () => {
                 onClick={confirmCancel}
               >
                 {cancelling ? 'Processing Refund...' : 'Confirm Cancellation & Refund'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Post-Cancellation Alternative Trips Suggestion Modal */}
+      {postCancelAlternatives && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPostCancelAlternatives(null);
+          }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15,23,42,0.6)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 1250,
+            padding: 16,
+          }}
+        >
+          <div className="card" style={{ maxWidth: 540, width: '100%', padding: 24, maxHeight: '85vh', overflowY: 'auto' }}>
+            <h3 style={{ marginTop: 0, marginBottom: 6 }}>
+              Booking Cancelled • {postCancelAlternatives.pnr}
+            </h3>
+            <p style={{ margin: '0 0 14px', fontSize: 13.5, color: 'var(--text-muted)' }}>
+              Eligible refund of{' '}
+              <strong style={{ color: '#059669' }}>
+                {formatPrice(postCancelAlternatives.refundAmount)}
+              </strong>{' '}
+              ({postCancelAlternatives.refundStatus === 'refunded' ? 'Processed' : 'Pending Admin Approval'}).
+              Need another bus for <strong>{postCancelAlternatives.origin} → {postCancelAlternatives.destination}</strong>? Click any trip below to open and book it immediately:
+            </p>
+
+            {postCancelAlternatives.alternatives.length > 0 ? (
+              <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
+                {postCancelAlternatives.alternatives.map((alt: any) => (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() =>
+                      openAlternativeTrip(
+                        alt,
+                        postCancelAlternatives.origin,
+                        postCancelAlternatives.destination
+                      )
+                    }
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      textAlign: 'left',
+                      padding: 12,
+                      borderRadius: 12,
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface-soft)',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {alt.busImages?.[0] && (
+                      <img
+                        src={alt.busImages[0]}
+                        alt={alt.busName}
+                        style={{ width: 72, height: 52, objectFit: 'cover', borderRadius: 8, flexShrink: 0 }}
+                      />
+                    )}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 800, fontSize: 14, color: 'var(--text-main)' }}>
+                        {alt.operator?.name || alt.busName} • {alt.busClass}
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {alt.origin} → {alt.destination}
+                      </div>
+                      <div style={{ fontSize: 12, color: '#0F766E', fontWeight: 700, marginTop: 2 }}>
+                        {new Date(alt.departureTime).toLocaleString([], {
+                          dateStyle: 'medium',
+                          timeStyle: 'short',
+                        })}{' '}
+                        • {alt.availableSeats} seats available
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontWeight: 900, fontSize: 15, color: '#0F766E' }}>
+                        {formatPrice(alt.price, alt.currency)}
+                      </div>
+                      <span
+                        className="btn-primary"
+                        style={{ display: 'inline-block', marginTop: 4, padding: '4px 10px', fontSize: 11.5 }}
+                      >
+                        Book Trip →
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  background: 'var(--surface-soft)',
+                  fontSize: 13,
+                  color: 'var(--text-muted)',
+                  marginBottom: 16,
+                }}
+              >
+                No immediate departures on this same day. Search other dates or timings below.
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-outline"
+                onClick={() => setPostCancelAlternatives(null)}
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  const target = postCancelAlternatives;
+                  setPostCancelAlternatives(null);
+                  navigate('results', {
+                    from: target.origin,
+                    to: target.destination,
+                    date: new Date().toISOString().slice(0, 10),
+                  });
+                }}
+              >
+                Browse All Buses
               </button>
             </div>
           </div>

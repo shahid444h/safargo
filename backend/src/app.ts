@@ -659,12 +659,20 @@ export function createApp(
       const seats = store.getSeatLayout(scheduleId);
       const interior = store.getScheduleInteriorMeta(scheduleId);
       const pointDetails = store.buildSchedulePointDetails(schedule);
+      const linkedBus = schedule.busId
+        ? store.buses.find((b) => b.id === schedule.busId)
+        : store.buses.find(
+            (b) =>
+              b.operatorId === schedule.operatorId &&
+              b.registrationNumber.toLowerCase() === schedule.busNumber.toLowerCase()
+          );
       const operator = sanitizeOperator(
         store.operators.find((o) => o.id === schedule.operatorId)!
       );
       res.json({
         schedule: {
           ...schedule,
+          busImages: linkedBus?.images ?? [],
           boardingPointDetails: pointDetails.boardingPointDetails,
           droppingPointDetails: pointDetails.droppingPointDetails,
           supportedAddOns: schedule.supportedAddOns ?? DEFAULT_SUPPORTED_ADDONS,

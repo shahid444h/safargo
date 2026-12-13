@@ -85,6 +85,7 @@ export const SearchResultsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (!mobileFilterOpen) return;
@@ -977,7 +978,43 @@ export const SearchResultsPage: React.FC = () => {
                   }}
                 >
                   {/* Operator & Bus Identity */}
-                  <div style={{ minWidth: 220, flex: 1.2 }}>
+                  <div style={{ minWidth: 220, flex: 1.2, display: 'flex', gap: 12, alignItems: 'flex-start' }}>
+                    {s.busImages?.[0] && (
+                      <div style={{ position: 'relative', flexShrink: 0 }}>
+                        <img
+                          src={s.busImages[0]}
+                          alt={s.busName}
+                          onClick={() => setPhotoPreviewUrl(s.busImages[0])}
+                          style={{
+                            width: 108,
+                            height: 76,
+                            objectFit: 'cover',
+                            borderRadius: 10,
+                            border: '1px solid var(--border)',
+                            cursor: 'zoom-in',
+                            display: 'block',
+                          }}
+                        />
+                        {s.busImages.length > 1 && (
+                          <span
+                            style={{
+                              position: 'absolute',
+                              bottom: 4,
+                              right: 4,
+                              background: 'rgba(15,23,42,0.78)',
+                              color: '#fff',
+                              fontSize: 10,
+                              fontWeight: 800,
+                              padding: '1px 6px',
+                              borderRadius: 99,
+                            }}
+                          >
+                            +{s.busImages.length - 1}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div style={{ minWidth: 0 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <strong style={{ fontSize: 16.5 }}>{s.operator?.name}</strong>
                       {s.operator?.verified && (
@@ -1013,6 +1050,7 @@ export const SearchResultsPage: React.FC = () => {
                       <span className="muted" style={{ fontSize: 12 }}>
                         ({s.operator?.reviewCount ?? 0} passenger reviews)
                       </span>
+                    </div>
                     </div>
                   </div>
 
@@ -1323,6 +1361,29 @@ export const SearchResultsPage: React.FC = () => {
               Show {filteredAndSorted.length} Bus(es)
             </button>
           </div>
+        </div>
+      )}
+
+      {photoPreviewUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPhotoPreviewUrl(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15,23,42,0.8)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 1300,
+            padding: 20,
+          }}
+        >
+          <img
+            src={photoPreviewUrl}
+            alt="Bus Photo"
+            style={{ maxWidth: '92vw', maxHeight: '85vh', borderRadius: 14, objectFit: 'contain' }}
+          />
         </div>
       )}
     </div>

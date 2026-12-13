@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -211,6 +212,11 @@ export const SearchScreen: React.FC = () => {
     if (explorePreset.origin) setOrigin(explorePreset.origin);
     if (explorePreset.destination) setDestination(explorePreset.destination);
     if (explorePreset.date) setDate(explorePreset.date);
+    if (explorePreset.schedule) {
+      setResultsScreenVisible(true);
+      setSelectedOutbound(explorePreset.schedule);
+      setSeatModalStep('outbound');
+    }
   }, [explorePreset]);
 
   useEffect(() => {
@@ -1171,6 +1177,29 @@ export const SearchScreen: React.FC = () => {
                     </Text>
                   </View>
                 </View>
+
+                {item.busImages && item.busImages.length > 0 && (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ marginTop: 10, marginBottom: 4 }}
+                    contentContainerStyle={{ gap: 8 }}
+                  >
+                    {item.busImages.slice(0, 4).map((uri, imgIdx) => (
+                      <Image
+                        key={imgIdx}
+                        source={{ uri }}
+                        style={{
+                          width: 120,
+                          height: 74,
+                          borderRadius: 10,
+                          backgroundColor: '#E2E8F0',
+                        }}
+                        resizeMode="cover"
+                      />
+                    ))}
+                  </ScrollView>
+                )}
 
                 <View style={styles.timeRow}>
                   <View>

@@ -25,6 +25,7 @@ import {
   PendingBookingFlow,
   PromoCampaign,
   RewardCatalogItem,
+  Schedule,
   SeatHold,
 } from '../types';
 
@@ -62,8 +63,8 @@ interface AppContextValue {
   setActiveTab: (tab: 'explore' | 'track' | 'trips' | 'rewards' | 'support') => void;
   trackedScheduleId: string | null;
   openLiveTracking: (scheduleId: string) => void;
-  explorePreset: { origin?: string; destination?: string; date?: string; ts: number } | null;
-  openExploreWithRoute: (origin?: string, destination?: string, date?: string) => void;
+  explorePreset: { origin?: string; destination?: string; date?: string; schedule?: Schedule; ts: number } | null;
+  openExploreWithRoute: (origin?: string, destination?: string, date?: string, schedule?: Schedule) => void;
   setActiveSearchContext: (ctx: {
     origin?: string;
     destination?: string;
@@ -170,6 +171,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     origin?: string;
     destination?: string;
     date?: string;
+    schedule?: Schedule;
     ts: number;
   } | null>(null);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
@@ -263,8 +265,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   }, []);
 
   const openExploreWithRoute = useCallback(
-    (origin?: string, destination?: string, date?: string) => {
-      setExplorePreset({ origin, destination, date, ts: Date.now() });
+    (origin?: string, destination?: string, date?: string, schedule?: Schedule) => {
+      setExplorePreset({ origin, destination, date, schedule, ts: Date.now() });
       setActiveTab('explore');
     },
     []

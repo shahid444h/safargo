@@ -313,6 +313,7 @@ export interface Schedule {
   price: number;
   originalPrice?: number;
   discountPercent?: number;
+  busImages?: string[];
   specialOfferText?: string;
   currency: string;
   totalSeats: number;

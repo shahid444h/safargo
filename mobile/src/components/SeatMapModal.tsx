@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -48,6 +49,7 @@ export const SeatMapModal: React.FC<Props> = ({
   const [gridCols, setGridCols] = useState<number>(5);
   const [selected, setSelected] = useState<string[]>([]);
   const [activeDeck, setActiveDeck] = useState<'lower' | 'upper'>('lower');
+  const [busPhotos, setBusPhotos] = useState<string[]>([]);
   const [boardingPoint, setBoardingPoint] = useState<string>('');
   const [droppingPoint, setDroppingPoint] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -99,6 +101,7 @@ export const SeatMapModal: React.FC<Props> = ({
     if (!visible || !schedule) return;
     setSelected([]);
     setActiveDeck('lower');
+    setBusPhotos(Array.isArray(schedule.busImages) ? schedule.busImages : []);
     const matchedBoard = initialBoardingPoint
       ? boardingOptions.find((b) => b.toLowerCase().includes(initialBoardingPoint.toLowerCase()))
       : undefined;
@@ -122,6 +125,9 @@ export const SeatMapModal: React.FC<Props> = ({
         setSeats(res.seats);
         setLayoutElements(res.layoutElements ?? []);
         if (res.cols) setGridCols(res.cols);
+        if (Array.isArray((res as any).schedule?.busImages)) {
+          setBusPhotos((res as any).schedule.busImages);
+        }
       })
       .catch((err) => Alert.alert('Seat Load Error', (err as Error).message))
       .finally(() => setLoading(false));
@@ -207,6 +213,23 @@ export const SeatMapModal: React.FC<Props> = ({
             </View>
           ) : (
             <ScrollView contentContainerStyle={styles.deckContainer}>
+              {busPhotos.length > 0 && (
+                <View style={{ marginBottom: 12 }}>
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: COLORS.primaryDark, marginBottom: 6 }}>
+                    Coach Photos ({busPhotos.length})
+                  </Text>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                    {busPhotos.map((uri, idx) => (
+                      <Image
+                        key={idx}
+                        source={{ uri }}
+                        style={{ width: 150, height: 92, borderRadius: 10, backgroundColor: '#E2E8F0' }}
+                        resizeMode="cover"
+                      />
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
               {hasUpperDeck && (
                 <View style={styles.deckTabs}>
                   {(['lower', 'upper'] as const).map((deck) => (

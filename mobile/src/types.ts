@@ -46,6 +46,7 @@ export interface Schedule {
   durationMinutes: number;
   price: number;
   currency: string;
+  busImages?: string[];
   totalSeats: number;
   amenities: string[];
   cancellationPolicy: string;

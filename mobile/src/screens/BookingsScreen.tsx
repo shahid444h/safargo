@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -572,10 +573,18 @@ export const BookingsScreen: React.FC = () => {
                         openExploreWithRoute(
                           alt.origin,
                           alt.destination,
-                          alt.departureTime.slice(0, 10)
+                          alt.departureTime.slice(0, 10),
+                          alt
                         );
                       }}
                     >
+                      {alt.busImages?.[0] && (
+                        <Image
+                          source={{ uri: alt.busImages[0] }}
+                          style={{ width: 46, height: 34, borderRadius: 6, marginRight: 8 }}
+                          resizeMode="cover"
+                        />
+                      )}
                       <View style={{ flex: 1 }}>
                         <Text style={{ fontWeight: '800', fontSize: 12.5, color: COLORS.text }}>
                           {alt.operator.name} ({alt.busClass})
@@ -644,10 +653,18 @@ export const BookingsScreen: React.FC = () => {
                       openExploreWithRoute(
                         alt.origin || target.origin,
                         alt.destination || target.destination,
-                        alt.departureTime.slice(0, 10)
+                        alt.departureTime.slice(0, 10),
+                        alt
                       );
                     }}
                   >
+                    {alt.busImages?.[0] && (
+                      <Image
+                        source={{ uri: alt.busImages[0] }}
+                        style={{ width: 54, height: 40, borderRadius: 8, marginRight: 10 }}
+                        resizeMode="cover"
+                      />
+                    )}
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontWeight: '800', fontSize: 13, color: COLORS.text }}>
                         {alt.operator.name} • {alt.busClass}

@@ -2207,7 +2207,13 @@ export class SafarGoStore {
       }
       if (params.busType && params.busType.trim() && params.busType.toLowerCase() !== 'all') {
         const bt = params.busType.trim().toLowerCase();
-        const linkedBus = s.busId ? this.buses.find((b) => b.id === s.busId) : undefined;
+        const linkedBus = s.busId
+        ? this.buses.find((b) => b.id === s.busId)
+        : this.buses.find(
+            (b) =>
+              b.operatorId === s.operatorId &&
+              b.registrationNumber.toLowerCase() === s.busNumber.toLowerCase()
+          );
         const descriptors = [
           s.busClass,
           s.busName,
@@ -2259,7 +2265,13 @@ export class SafarGoStore {
       const operator = sanitizeOperator(
         this.operators.find((o) => o.id === s.operatorId)!
       );
-      const linkedBus = s.busId ? this.buses.find((b) => b.id === s.busId) : undefined;
+      const linkedBus = s.busId
+        ? this.buses.find((b) => b.id === s.busId)
+        : this.buses.find(
+            (b) =>
+              b.operatorId === s.operatorId &&
+              b.registrationNumber.toLowerCase() === s.busNumber.toLowerCase()
+          );
       const availableSeats = this.getAvailableSeatCount(s.id);
       const pointDetails = this.buildSchedulePointDetails(s);
       const activePromos = this.promos.filter((p) => p.active);
@@ -2279,6 +2291,7 @@ export class SafarGoStore {
         originalPrice: s.originalPrice ?? (activePromos.length ? Math.round(s.price * 1.15) : undefined),
         discountPercent: s.discountPercent ?? (activePromos.length ? activePromos[0].discountPercent : undefined),
         specialOfferText: s.specialOfferText ?? (activePromos.length ? `Use ${activePromos[0].code}` : undefined),
+        busImages: linkedBus?.images ?? [],
         acType: linkedBus?.acType ?? (s.busClass.toLowerCase().includes('non-ac') ? 'Non-AC' : 'AC'),
         coachType:
           linkedBus?.coachType ??

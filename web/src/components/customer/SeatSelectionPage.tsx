@@ -14,7 +14,9 @@ import { useCustomer } from './CustomerContext';
 export const SeatSelectionPage: React.FC = () => {
   const { urlParams, draft, updateDraft, navigate, sessionId, formatPrice, showToast } = useCustomer();
   const isReturnLeg = urlParams.get('leg') === 'return' || draft.selectingLeg === 'return';
+  const scheduleIdFromUrl = urlParams.get('scheduleId') || '';
   const schedule = isReturnLeg ? draft.returnSchedule || draft.schedule : draft.schedule;
+  const targetScheduleId = scheduleIdFromUrl || schedule?.id || '';
 
   const [seats, setSeats] = useState<SeatLayoutItem[]>(
     isReturnLeg ? draft.returnSeatLayout || [] : draft.seatLayout || []
@@ -26,6 +28,8 @@ export const SeatSelectionPage: React.FC = () => {
     layoutElements?: any[];
   }>(isReturnLeg ? draft.returnInteriorMeta || {} : draft.interiorMeta || {});
   const [deck, setDeck] = useState<'lower' | 'upper'>('lower');
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
+  const [photoLightboxUrl, setPhotoLightboxUrl] = useState<string | null>(null);
   const [selectedSeats, setSelectedSeats] = useState<string[]>(
     isReturnLeg ? draft.returnSelectedSeats || [] : draft.selectedSeats || []
   );
@@ -40,11 +44,11 @@ export const SeatSelectionPage: React.FC = () => {
   );
 
   const loadSeats = useCallback(async () => {
-    if (!schedule?.id) return;
+    if (!targetScheduleId) return;
     setLoading(true);
     setError('');
     try {
-      const res = await webApi.getCustomerScheduleSeats(schedule.id, sessionId);
+      const res = await webApi.getCustomerScheduleSeats(targetScheduleId, sessionId);
       setSeats(res.seats || []);
       const nextMeta = {
         rows: res.rows,
@@ -64,15 +68,21 @@ export const SeatSelectionPage: React.FC = () => {
           );
         })
       );
+      const mergedSchedule = {
+        ...(schedule && schedule.id === targetScheduleId ? schedule : {}),
+        ...(res.schedule || {}),
+        operator: res.operator || schedule?.operator,
+        operatorName: res.operator?.name || schedule?.operatorName || res.schedule?.operatorName,
+      };
       updateDraft(
         isReturnLeg
           ? {
-              returnSchedule: { ...schedule, ...(res.schedule || {}) },
+              returnSchedule: mergedSchedule,
               returnSeatLayout: res.seats || [],
               returnInteriorMeta: nextMeta,
             }
           : {
-              schedule: { ...schedule, ...(res.schedule || {}) },
+              schedule: mergedSchedule,
               seatLayout: res.seats || [],
               interiorMeta: nextMeta,
             }
@@ -82,7 +92,7 @@ export const SeatSelectionPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [schedule?.id, sessionId, isHeldByOther]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [targetScheduleId, sessionId, isHeldByOther]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     loadSeats();
@@ -249,8 +259,27 @@ export const SeatSelectionPage: React.FC = () => {
     }
   };
 
-  if (!schedule) return null;
+  if (!schedule) {
+    return (
+      <div style={{ maxWidth: 820, margin: '48px auto', padding: '0 20px', textAlign: 'center' }}>
+        <div className="card" style={{ padding: 36 }}>
+          {loading ? (
+            <p style={{ margin: 0, color: 'var(--text-muted)' }}>Loading live trip & seat layout...</p>
+          ) : (
+            <>
+              <h3 style={{ marginTop: 0 }}>{error || 'No trip selected'}</h3>
+              <button className="btn-primary" onClick={() => navigate('home')}>
+                Search Buses
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
   const currencyCode = schedule.currency || 'INR';
+  const busPhotos: string[] = Array.isArray(schedule.busImages) ? schedule.busImages : [];
+  const featuredPhoto = busPhotos[activePhotoIdx] || busPhotos[0];
 
   return (
     <div style={{ maxWidth: 1200, margin: '24px auto', padding: '0 20px 60px' }}>
@@ -510,6 +539,50 @@ export const SeatSelectionPage: React.FC = () => {
             <div>Bus No: {schedule.busNumber || 'Standard Express'}</div>
           </div>
 
+          {busPhotos.length > 0 && (
+            <div style={{ marginBottom: 14 }}>
+              <div style={{ fontSize: 11.5, fontWeight: 800, color: '#0f766e', marginBottom: 6 }}>
+                Coach Photos ({busPhotos.length})
+              </div>
+              {featuredPhoto && (
+                <img
+                  src={featuredPhoto}
+                  alt={schedule.busName || 'SafarGo Coach'}
+                  onClick={() => setPhotoLightboxUrl(featuredPhoto)}
+                  style={{
+                    width: '100%',
+                    height: 148,
+                    objectFit: 'cover',
+                    borderRadius: 12,
+                    border: '1px solid var(--border)',
+                    cursor: 'zoom-in',
+                    display: 'block',
+                  }}
+                />
+              )}
+              {busPhotos.length > 1 && (
+                <div style={{ display: 'flex', gap: 6, marginTop: 6, overflowX: 'auto' }}>
+                  {busPhotos.map((src, idx) => (
+                    <img
+                      key={idx}
+                      src={src}
+                      alt={`Coach photo ${idx + 1}`}
+                      onClick={() => setActivePhotoIdx(idx)}
+                      style={{
+                        width: 48,
+                        height: 36,
+                        objectFit: 'cover',
+                        borderRadius: 6,
+                        cursor: 'pointer',
+                        border: idx === activePhotoIdx ? '2px solid #0f766e' : '1px solid var(--border)',
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {selectedSeatObjects.length === 0 ? (
             <div
               style={{
@@ -602,6 +675,29 @@ export const SeatSelectionPage: React.FC = () => {
           </div>
         </aside>
       </div>
+
+      {photoLightboxUrl && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPhotoLightboxUrl(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15,23,42,0.8)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 1300,
+            padding: 20,
+          }}
+        >
+          <img
+            src={photoLightboxUrl}
+            alt="Coach Preview"
+            style={{ maxWidth: '92vw', maxHeight: '85vh', borderRadius: 14, objectFit: 'contain' }}
+          />
+        </div>
+      )}
     </div>
   );
 };
