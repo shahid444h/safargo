@@ -212,24 +212,11 @@ export const SeatMapModal: React.FC<Props> = ({
               <ActivityIndicator size="large" color={COLORS.primary} />
             </View>
           ) : (
-            <ScrollView contentContainerStyle={styles.deckContainer}>
-              {busPhotos.length > 0 && (
-                <View style={{ marginBottom: 12 }}>
-                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: COLORS.primaryDark, marginBottom: 6 }}>
-                    Coach Photos ({busPhotos.length})
-                  </Text>
-                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-                    {busPhotos.map((uri, idx) => (
-                      <Image
-                        key={idx}
-                        source={{ uri }}
-                        style={{ width: 150, height: 92, borderRadius: 10, backgroundColor: '#E2E8F0' }}
-                        resizeMode="cover"
-                      />
-                    ))}
-                  </ScrollView>
-                </View>
-              )}
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              contentContainerStyle={styles.deckContainer}
+              keyboardShouldPersistTaps="handled"
+            >
               {hasUpperDeck && (
                 <View style={styles.deckTabs}>
                   {(['lower', 'upper'] as const).map((deck) => (
@@ -343,6 +330,29 @@ export const SeatMapModal: React.FC<Props> = ({
                   })}
                 </View>
               </View>
+
+              {busPhotos.length > 0 && (
+                <View style={{ width: '100%', maxWidth: 360, marginTop: 14 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '800', color: COLORS.primaryDark, marginBottom: 8 }}>
+                    Coach Photos ({busPhotos.length})
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    style={{ height: 96, flexGrow: 0 }}
+                    contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+                  >
+                    {busPhotos.map((uri, idx) => (
+                      <Image
+                        key={idx}
+                        source={{ uri }}
+                        style={{ width: 148, height: 92, borderRadius: 10, backgroundColor: '#E2E8F0' }}
+                        resizeMode="cover"
+                      />
+                    ))}
+                  </ScrollView>
+                </View>
+              )}
             </ScrollView>
           )}
 

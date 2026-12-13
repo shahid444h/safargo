@@ -1182,8 +1182,8 @@ export const SearchScreen: React.FC = () => {
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
-                    style={{ marginTop: 10, marginBottom: 4 }}
-                    contentContainerStyle={{ gap: 8 }}
+                    style={{ height: 78, flexGrow: 0, marginTop: 10, marginBottom: 4 }}
+                    contentContainerStyle={{ gap: 8, alignItems: 'center' }}
                   >
                     {item.busImages.slice(0, 4).map((uri, imgIdx) => (
                       <Image

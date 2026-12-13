@@ -539,50 +539,6 @@ export const SeatSelectionPage: React.FC = () => {
             <div>Bus No: {schedule.busNumber || 'Standard Express'}</div>
           </div>
 
-          {busPhotos.length > 0 && (
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11.5, fontWeight: 800, color: '#0f766e', marginBottom: 6 }}>
-                Coach Photos ({busPhotos.length})
-              </div>
-              {featuredPhoto && (
-                <img
-                  src={featuredPhoto}
-                  alt={schedule.busName || 'SafarGo Coach'}
-                  onClick={() => setPhotoLightboxUrl(featuredPhoto)}
-                  style={{
-                    width: '100%',
-                    height: 148,
-                    objectFit: 'cover',
-                    borderRadius: 12,
-                    border: '1px solid var(--border)',
-                    cursor: 'zoom-in',
-                    display: 'block',
-                  }}
-                />
-              )}
-              {busPhotos.length > 1 && (
-                <div style={{ display: 'flex', gap: 6, marginTop: 6, overflowX: 'auto' }}>
-                  {busPhotos.map((src, idx) => (
-                    <img
-                      key={idx}
-                      src={src}
-                      alt={`Coach photo ${idx + 1}`}
-                      onClick={() => setActivePhotoIdx(idx)}
-                      style={{
-                        width: 48,
-                        height: 36,
-                        objectFit: 'cover',
-                        borderRadius: 6,
-                        cursor: 'pointer',
-                        border: idx === activePhotoIdx ? '2px solid #0f766e' : '1px solid var(--border)',
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
           {selectedSeatObjects.length === 0 ? (
             <div
               style={{
@@ -673,6 +629,50 @@ export const SeatSelectionPage: React.FC = () => {
               </div>
             )}
           </div>
+
+          {busPhotos.length > 0 && (
+            <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 11.5, fontWeight: 800, color: '#0f766e', marginBottom: 8 }}>
+                Coach Photos ({busPhotos.length})
+              </div>
+              {featuredPhoto && (
+                <img
+                  src={featuredPhoto}
+                  alt={schedule.busName || 'SafarGo Coach'}
+                  onClick={() => setPhotoLightboxUrl(featuredPhoto)}
+                  style={{
+                    width: '100%',
+                    height: 140,
+                    objectFit: 'cover',
+                    borderRadius: 12,
+                    border: '1px solid var(--border)',
+                    cursor: 'zoom-in',
+                    display: 'block',
+                  }}
+                />
+              )}
+              {busPhotos.length > 1 && (
+                <div style={{ display: 'flex', gap: 6, marginTop: 6, overflowX: 'auto' }}>
+                  {busPhotos.map((src, idx) => (
+                    <img
+                      key={idx}
+                      src={src}
+                      alt={`Coach photo ${idx + 1}`}
+                      onClick={() => setActivePhotoIdx(idx)}
+                      style={{
+                        width: 48,
+                        height: 36,
+                        objectFit: 'cover',
+                        borderRadius: 6,
+                        cursor: 'pointer',
+                        border: idx === activePhotoIdx ? '2px solid #0f766e' : '1px solid var(--border)',
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </aside>
       </div>
 
