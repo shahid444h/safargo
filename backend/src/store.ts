@@ -18,6 +18,7 @@ import { loadPersistedState, PersistedState, savePersistedState } from './persis
 import {
   deleteSessionFromDb,
   isDatabaseConfigured,
+  loadActiveSessionsFromDb,
   loadSnapshotFromDb,
   runMigrations,
   saveSnapshotToDb,
@@ -436,6 +437,7 @@ export class SafarGoStore {
   public onTelemetryPush?: (scheduleId: string) => void;
   private sweepTimer?: NodeJS.Timeout;
   private persistenceEnabled: boolean;
+  private pgInitialized = false;
   private pgPersistChain: Promise<void> = Promise.resolve();
 
   private applySnapshot(saved: Partial<PersistedState>): void {
@@ -509,8 +511,8 @@ export class SafarGoStore {
       const saved = loadPersistedState();
       if (saved) {
         this.applySnapshot(saved);
-      } else {
-        this.persist();
+      } else if (!isDatabaseConfigured()) {
+        savePersistedState(this.exportSnapshot());
       }
     }
   }
@@ -520,14 +522,47 @@ export class SafarGoStore {
     await runMigrations();
     const remote = await loadSnapshotFromDb<PersistedState>();
     if (remote && remote.payload) {
-      if (remote.syncVersion >= this.syncVersion) {
-        this.applySnapshot(remote.payload);
+      const remoteHasMoreData =
+        remote.syncVersion > this.syncVersion ||
+        (remote.syncVersion === this.syncVersion &&
+          ((remote.payload.operators?.length || 0) > this.operators.length ||
+            (remote.payload.passengers?.length || 0) > this.passengers.length ||
+            (remote.payload.bookings?.length || 0) > this.bookings.length));
+      if (remoteHasMoreData || remote.syncVersion >= this.syncVersion) {
+        if (remote.syncVersion > this.syncVersion || remoteHasMoreData) {
+          this.applySnapshot(remote.payload);
+        } else {
+          await saveSnapshotToDb(this.syncVersion, this.exportSnapshot());
+        }
       } else {
         await saveSnapshotToDb(this.syncVersion, this.exportSnapshot());
       }
     } else {
       await saveSnapshotToDb(this.syncVersion, this.exportSnapshot());
     }
+
+    // Rehydrate any active sessions from PostgreSQL sessions table that may not be in the JSON snapshot
+    try {
+      const dbSessions = await loadActiveSessionsFromDb();
+      const existingTokens = new Set(this.sessions.map((s) => s.token));
+      for (const s of dbSessions) {
+        if (!existingTokens.has(s.token)) {
+          this.sessions.push({
+            token: s.token,
+            role: s.role as AuthSession['role'],
+            email: s.email,
+            userId: s.userId,
+            operatorId: s.operatorId,
+            agentId: s.agentId,
+            createdAt: s.createdAt,
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn('pg_session_rehydrate_failed', { error: (err as Error).message });
+    }
+
+    this.pgInitialized = true;
     logger.info('store_pg_initialized', {
       syncVersion: this.syncVersion,
       operators: this.operators.length,
@@ -553,7 +588,7 @@ export class SafarGoStore {
     if (!this.persistenceEnabled) return;
     const snap = this.exportSnapshot();
     savePersistedState(snap);
-    if (isDatabaseConfigured()) {
+    if (isDatabaseConfigured() && this.pgInitialized) {
       const ver = this.syncVersion;
       this.pgPersistChain = this.pgPersistChain
         .then(() => saveSnapshotToDb(ver, snap))

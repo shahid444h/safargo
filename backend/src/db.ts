@@ -309,13 +309,61 @@ export async function saveSnapshotToDb(
       `INSERT INTO safargo_state_snapshots (id, sync_version, payload, updated_by, updated_at)
        VALUES ('primary', $1, $2::jsonb, $3, NOW())
        ON CONFLICT (id) DO UPDATE
-         SET sync_version = GREATEST(safargo_state_snapshots.sync_version, EXCLUDED.sync_version),
+         SET sync_version = EXCLUDED.sync_version,
              payload = EXCLUDED.payload,
              updated_by = EXCLUDED.updated_by,
-             updated_at = NOW()`,
+             updated_at = NOW()
+       WHERE safargo_state_snapshots.sync_version < EXCLUDED.sync_version
+          OR (
+            safargo_state_snapshots.sync_version = EXCLUDED.sync_version
+            AND jsonb_array_length(COALESCE(EXCLUDED.payload->'operators', '[]'::jsonb)) >= jsonb_array_length(COALESCE(safargo_state_snapshots.payload->'operators', '[]'::jsonb))
+            AND jsonb_array_length(COALESCE(EXCLUDED.payload->'passengers', '[]'::jsonb)) >= jsonb_array_length(COALESCE(safargo_state_snapshots.payload->'passengers', '[]'::jsonb))
+          )`,
       [syncVersion, JSON.stringify(payload), updatedBy]
     );
   });
+}
+
+export async function loadActiveSessionsFromDb(): Promise<
+  {
+    token: string;
+    role: string;
+    email: string;
+    userId?: string;
+    operatorId?: string;
+    agentId?: string;
+    createdAt: string;
+  }[]
+> {
+  if (!isDatabaseConfigured()) return [];
+  return withDbRetry(
+    'load_active_sessions',
+    async (p) => {
+      const res = await p.query<{
+        token: string;
+        role: string;
+        email: string;
+        user_id: string | null;
+        operator_id: string | null;
+        agent_id: string | null;
+        created_at: Date;
+      }>(
+        `SELECT token, role, email, user_id, operator_id, agent_id, created_at
+         FROM sessions
+         WHERE expires_at > NOW()`
+      );
+      return res.rows.map((r) => ({
+        token: r.token,
+        role: r.role,
+        email: r.email,
+        userId: r.user_id || undefined,
+        operatorId: r.operator_id || undefined,
+        agentId: r.agent_id || undefined,
+        createdAt: r.created_at.toISOString(),
+      }));
+    },
+    { idempotent: true, maxAttempts: 3 }
+  );
 }
 
 export async function loadSnapshotFromDb<T = unknown>(): Promise<{
