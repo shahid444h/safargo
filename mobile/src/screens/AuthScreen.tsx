@@ -150,7 +150,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
   const [otpPurpose, setOtpPurpose] = useState<
     'register_mobile' | 'login_otp' | 'operator_login_otp'
   >('register_mobile');
-  const [otpDeliveryChannel, setOtpDeliveryChannel] = useState<'sms' | 'email'>('sms');
+  const [otpDeliveryChannel, setOtpDeliveryChannel] = useState<'sms' | 'email'>('email');
   const [otpTargetPhone, setOtpTargetPhone] = useState('');
   const [otpPendingEmail, setOtpPendingEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -322,20 +322,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         return;
       }
 
-      if (resolvedId.includes('@')) {
-        setErrorMsg('Switch to Email Address tab for Email OTP sign-in.');
-        return;
-      }
       setLoading(true);
       try {
         const res = await safargoApi.sendOtp({
           target: resolvedId,
-          channel: 'sms',
+          channel: 'email',
           purpose: 'login_otp',
           countryCode: country.code,
         });
-        setOtpDeliveryChannel('sms');
-        setOtpPurpose('login_otp');
+        setOtpDeliveryChannel('email');
+        setOtpPurpose(
+          res.purpose === 'operator_login_otp' ? 'operator_login_otp' : 'login_otp'
+        );
         setOtpTargetPhone(res.target);
         setOtpCode('');
         setOtpSuccessDone(false);
@@ -357,9 +355,9 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
     setLoading(true);
     try {
-      const loginRes = await loginUnified(resolvedId, loginPassword, rememberMe, true);
+      const loginRes = await loginUnified(resolvedId, loginPassword, rememberMe, true, 'email');
       if (loginRes.verificationRequired && loginRes.target) {
-        setOtpDeliveryChannel('sms');
+        setOtpDeliveryChannel(loginRes.channel || 'email');
         setOtpPurpose(loginRes.purpose || 'login_otp');
         setOtpTargetPhone(loginRes.target);
         setOtpCode('');
@@ -367,28 +365,30 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         setEditingPhone(false);
         setOtpCountdown(loginRes.resendAfterSeconds || 30);
         switchView('otp_verify');
-        setInfoMsg(`Security SMS OTP sent to ${loginRes.maskedTarget || loginRes.target}.`);
+        setInfoMsg(
+          `Security Email OTP sent to ${loginRes.maskedTarget || loginRes.target}.`
+        );
       }
     } catch (err) {
       const e = err as Error & { code?: string; phone?: string; email?: string };
-      if (e.code === 'MOBILE_VERIFICATION_REQUIRED' && e.phone) {
+      if (e.code === 'MOBILE_VERIFICATION_REQUIRED' && (e.email || e.phone)) {
         try {
           const otpRes = await safargoApi.sendOtp({
-            target: e.phone,
-            channel: 'sms',
+            target: e.email || e.phone || '',
+            channel: 'email',
             purpose: 'register_mobile',
             countryCode: country.code,
           });
-          setOtpDeliveryChannel('sms');
+          setOtpDeliveryChannel('email');
           setOtpPurpose('register_mobile');
           setOtpTargetPhone(otpRes.target);
-          setOtpPendingEmail(e.email || '');
+          setOtpPendingEmail(e.email || otpRes.target || '');
           setOtpCode('');
           setOtpSuccessDone(false);
           setEditingPhone(false);
           setOtpCountdown(otpRes.resendAfterSeconds || 30);
           switchView('otp_verify');
-          setInfoMsg('Please verify your mobile number to activate your account.');
+          setInfoMsg(`Please verify the email OTP sent to ${otpRes.maskedTarget || otpRes.target} to activate your account.`);
         } catch (sendErr) {
           setErrorMsg((sendErr as Error).message);
         }
@@ -436,13 +436,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         password: regPassword,
         countryCode: country.code,
         requireOtp: true,
+        otpChannel: 'email',
       });
 
-      setOtpDeliveryChannel('sms');
+      const resolvedChannel = res.otpChannel || 'email';
+      const resolvedEmail = res.email || regEmail.trim().toLowerCase();
+      setOtpDeliveryChannel(resolvedChannel);
       setOtpPurpose('register_mobile');
-      setOtpTargetPhone(res.phone || phoneRes.e164);
-      setOtpPendingEmail(res.email || regEmail.trim().toLowerCase());
-      setEmailVerifyTarget(res.email || regEmail.trim().toLowerCase());
+      setOtpTargetPhone(
+        res.otpTarget || (resolvedChannel === 'email' ? resolvedEmail : res.phone || phoneRes.e164)
+      );
+      setOtpPendingEmail(resolvedEmail);
+      setEmailVerifyTarget(resolvedEmail);
       setEmailVerifiedNow(false);
       setOtpCode('');
       setOtpSuccessDone(false);
@@ -550,11 +555,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
         phoneRes.e164,
         country.code
       );
-      setOtpTargetPhone(res.phone);
+      const nextChannel = res.otpChannel || 'email';
+      setOtpDeliveryChannel(nextChannel);
+      setOtpTargetPhone(
+        res.otpTarget || (nextChannel === 'email' ? otpPendingEmail : res.phone)
+      );
       setOtpCountdown(res.resendAfterSeconds || 30);
       setOtpCode('');
       setEditingPhone(false);
-      setInfoMsg(`Verification code sent to updated number ${res.phone}.`);
+      setInfoMsg(
+        nextChannel === 'email'
+          ? `Phone updated to ${res.phone}. Verification email sent to ${otpPendingEmail}.`
+          : `Verification code sent to updated number ${res.phone}.`
+      );
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -629,7 +642,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
     }
     setLoading(true);
     try {
-      const res = await safargoApi.forgotPassword(resolved, country.code);
+      const res = await safargoApi.forgotPassword(resolved, country.code, 'email');
       setForgotTarget(res.target);
       setForgotMasked(res.maskedTarget);
       setForgotOtp('');
@@ -1056,11 +1069,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
 
                 <TouchableOpacity onPress={() => setUseOtpLogin((v) => !v)}>
                   <Text style={styles.linkText}>
-                    {useOtpLogin
-                      ? 'Sign in with Password'
-                      : loginMethod === 'email'
-                      ? 'Sign in with Email OTP'
-                      : 'Sign in with SMS OTP'}
+                    {useOtpLogin ? 'Sign in with Password' : 'Sign in with Email OTP'}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -1075,10 +1084,8 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 ) : (
                   <Text style={styles.primarySubmitText}>
                     {useOtpLogin
-                      ? loginMethod === 'email'
-                        ? 'SEND EMAIL SIGN-IN OTP'
-                        : 'SIGN IN WITH SMS OTP'
-                      : 'CONTINUE & VERIFY SMS OTP'}
+                      ? 'SEND EMAIL SIGN-IN OTP'
+                      : 'CONTINUE & VERIFY EMAIL OTP'}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -1115,15 +1122,20 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <Text style={styles.fieldLabel}>
                     Mobile Number ({country.name} {country.dialCode}) *
                   </Text>
-                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#0F766E' }}>
-                    SMS OTP Required
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#64748B' }}>
+                    Trip &amp; Alert Contact
                   </Text>
                 </View>
                 {renderPhoneInputBox(regPhone, setRegPhone, 'register')}
               </View>
 
               <View style={styles.fieldBlock}>
-                <Text style={styles.fieldLabel}>Email Address *</Text>
+                <View style={styles.labelRow}>
+                  <Text style={styles.fieldLabel}>Email Address *</Text>
+                  <Text style={{ fontSize: 11, fontWeight: '700', color: '#0F766E' }}>
+                    Email OTP Required
+                  </Text>
+                </View>
                 <View style={styles.inputBox}>
                   <Ionicons name="mail-outline" size={18} color="#94A3B8" />
                   <TextInput

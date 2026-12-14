@@ -35,7 +35,17 @@ export function maskTarget(target: string, channel: 'sms' | 'email'): string {
   return `${clean.slice(0, 4)} ${'*'.repeat(Math.max(3, clean.length - 6))}${clean.slice(-2)}`;
 }
 
+export function isTwilioSmsEnabled(): boolean {
+  return (
+    process.env.DISABLE_TWILIO_SMS_OTP !== 'true' &&
+    process.env.ENABLE_TWILIO_SMS_OTP === 'true'
+  );
+}
+
 export function getConfiguredSmsProvider(): 'twilio_verify' | 'twilio' | 'sandbox_outbox' {
+  if (!isTwilioSmsEnabled()) {
+    return 'sandbox_outbox';
+  }
   if (
     process.env.TWILIO_ACCOUNT_SID &&
     process.env.TWILIO_AUTH_TOKEN &&
@@ -51,6 +61,82 @@ export function getConfiguredSmsProvider(): 'twilio_verify' | 'twilio' | 'sandbo
     return 'twilio';
   }
   return 'sandbox_outbox';
+}
+
+interface SmtpTransportOptions {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  fromAddr: string;
+}
+
+function resolveSmtpConfig(): SmtpTransportOptions | null {
+  if (!process.env.SMTP_USER || !process.env.SMTP_PASS) return null;
+  const user = process.env.SMTP_USER.trim();
+  const pass = process.env.SMTP_PASS.trim();
+  const host =
+    process.env.SMTP_HOST?.trim() ||
+    (user.toLowerCase().endsWith('@gmail.com') ? 'smtp.gmail.com' : '');
+  if (!host) {
+    throw new Error('SMTP_HOST is required in backend/.env for custom email domains.');
+  }
+  const port = Number(process.env.SMTP_PORT || 465);
+  const secure = process.env.SMTP_SECURE
+    ? process.env.SMTP_SECURE === 'true'
+    : port === 465;
+  const rawFrom = process.env.SMTP_FROM?.trim();
+  const fromAddr = rawFrom
+    ? rawFrom.includes('@')
+      ? rawFrom
+      : `${rawFrom} <${user}>`
+    : `SafarGo <${user}>`;
+  return { host, port, secure, user, pass, fromAddr };
+}
+
+async function sendViaSmtpWithFallback(mail: {
+  to: string;
+  subject: string;
+  text: string;
+}) {
+  const cfg = resolveSmtpConfig();
+  if (!cfg) return null;
+
+  const attemptSend = async (port: number, secure: boolean) => {
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port,
+      secure,
+      auth: { user: cfg.user, pass: cfg.pass },
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 10000,
+    });
+    return transporter.sendMail({
+      from: cfg.fromAddr,
+      to: mail.to,
+      subject: mail.subject,
+      text: mail.text,
+    });
+  };
+
+  try {
+    const info = await attemptSend(cfg.port, cfg.secure);
+    return { info, fromAddr: cfg.fromAddr };
+  } catch (err) {
+    const code = (err as { code?: string }).code || '';
+    const msg = (err as Error).message || '';
+    // Retry via STARTTLS port 587 if port 465 is blocked/timed out on cloud hosts
+    if (
+      cfg.port === 465 &&
+      (code === 'ETIMEDOUT' || code === 'ECONNREFUSED' || code === 'ESOCKET' || /timeout|greeting/i.test(msg))
+    ) {
+      const info = await attemptSend(587, false);
+      return { info, fromAddr: cfg.fromAddr };
+    }
+    throw err;
+  }
 }
 
 export function getConfiguredEmailProvider(): 'smtp' | 'email_webhook' | 'sandbox_outbox' {
@@ -84,9 +170,10 @@ export async function dispatchVerificationCode(payload: {
   const subject = subjectMap[purpose];
   const messageText = `Your SafarGo verification code is ${code}. It expires in 5 minutes. Do not share this code with anyone.`;
 
-  // 1. Live Twilio Verify v2 Service (Recommended: works without a Twilio From number across SA +966 & IN +91)
+  // 1. Live Twilio Verify v2 Service (only active when explicitly enabled)
   if (
     channel === 'sms' &&
+    isTwilioSmsEnabled() &&
     process.env.TWILIO_ACCOUNT_SID &&
     process.env.TWILIO_AUTH_TOKEN &&
     process.env.TWILIO_VERIFY_SERVICE_SID
@@ -124,9 +211,10 @@ export async function dispatchVerificationCode(payload: {
     return 'twilio_verify';
   }
 
-  // 2. Live Twilio Programmable SMS Gateway (Saudi +966, India +91 & International)
+  // 2. Live Twilio Programmable SMS Gateway (only active when explicitly enabled)
   if (
     channel === 'sms' &&
+    isTwilioSmsEnabled() &&
     process.env.TWILIO_ACCOUNT_SID &&
     process.env.TWILIO_AUTH_TOKEN &&
     (process.env.TWILIO_FROM_NUMBER || process.env.TWILIO_MESSAGING_SERVICE_SID)
@@ -167,50 +255,24 @@ export async function dispatchVerificationCode(payload: {
     return 'twilio';
   }
 
-  // 3. Live SMTP Email (Gmail / Resend / Brevo / Zoho / Custom SMTP)
+  // 3. Live SMTP Email (Gmail / Resend / Brevo / Zoho / Custom SMTP with fast cloud timeouts + 587 fallback)
   if (channel === 'email' && process.env.SMTP_USER && process.env.SMTP_PASS) {
-    const user = process.env.SMTP_USER.trim();
-    const pass = process.env.SMTP_PASS.trim();
-    const host =
-      process.env.SMTP_HOST?.trim() ||
-      (user.toLowerCase().endsWith('@gmail.com') ? 'smtp.gmail.com' : '');
-    const port = Number(process.env.SMTP_PORT || 465);
-    const secure = process.env.SMTP_SECURE
-      ? process.env.SMTP_SECURE === 'true'
-      : port === 465;
-    const rawFrom = process.env.SMTP_FROM?.trim();
-    const fromAddr = rawFrom
-      ? rawFrom.includes('@')
-        ? rawFrom
-        : `${rawFrom} <${user}>`
-      : `SafarGo <${user}>`;
-
-    if (!host) {
-      throw new Error('SMTP_HOST is required in backend/.env for custom email domains.');
-    }
-
-    const transporter = nodemailer.createTransport({
-      host,
-      port,
-      secure,
-      auth: { user, pass },
-    });
-
     const msgRef = Math.random().toString(36).slice(2, 6).toUpperCase();
     // Unique subject ref prevents Gmail from grouping/hiding new OTPs inside older filtered threads
-    const info = await transporter.sendMail({
-      from: fromAddr,
+    const sent = await sendViaSmtpWithFallback({
       to: target,
       subject: `${subject} (#${msgRef})`,
       text: `Hello,\n\nYour SafarGo verification code is ${code}.\nPlease enter this 6-digit code in the SafarGo app (valid for 5 minutes).\n\nReference: #${msgRef}`,
     });
-    if (info.rejected && info.rejected.length > 0) {
-      throw new Error(`SMTP rejected recipient: ${info.rejected.join(', ')}`);
+    if (sent) {
+      if (sent.info.rejected && sent.info.rejected.length > 0) {
+        throw new Error(`SMTP rejected recipient: ${sent.info.rejected.join(', ')}`);
+      }
+      console.info(
+        `[SafarGo SMTP] delivered ref=#${msgRef} to=${maskTarget(target, 'email')} from=${sent.fromAddr} resp="${sent.info.response}"`
+      );
+      return 'smtp';
     }
-    console.info(
-      `[SafarGo SMTP] delivered ref=#${msgRef} to=${maskTarget(target, 'email')} from=${fromAddr} resp="${info.response}"`
-    );
-    return 'smtp';
   }
 
   // 4. Optional custom Email webhook (e.g. Resend / SendGrid HTTP relay)
@@ -333,37 +395,14 @@ async function deliverTransactionalEmail(input: {
   }
 
   if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-    const user = process.env.SMTP_USER.trim();
-    const pass = process.env.SMTP_PASS.trim();
-    const host =
-      process.env.SMTP_HOST?.trim() ||
-      (user.toLowerCase().endsWith('@gmail.com') ? 'smtp.gmail.com' : '');
-    const port = Number(process.env.SMTP_PORT || 465);
-    const secure = process.env.SMTP_SECURE
-      ? process.env.SMTP_SECURE === 'true'
-      : port === 465;
-    const rawFrom = process.env.SMTP_FROM?.trim();
-    const fromAddr = rawFrom
-      ? rawFrom.includes('@')
-        ? rawFrom
-        : `${rawFrom} <${user}>`
-      : `SafarGo <${user}>`;
-
-    if (host) {
-      const transporter = nodemailer.createTransport({
-        host,
-        port,
-        secure,
-        auth: { user, pass },
-      });
-      const info = await transporter.sendMail({
-        from: fromAddr,
-        to: cleanTo,
-        subject,
-        text: message,
-      });
-      if (info.rejected && info.rejected.length > 0) {
-        throw new Error(`SMTP rejected ${purpose} email: ${info.rejected.join(', ')}`);
+    const sent = await sendViaSmtpWithFallback({
+      to: cleanTo,
+      subject,
+      text: message,
+    });
+    if (sent) {
+      if (sent.info.rejected && sent.info.rejected.length > 0) {
+        throw new Error(`SMTP rejected ${purpose} email: ${sent.info.rejected.join(', ')}`);
       }
       return { sent: true, provider: 'smtp', subject, message };
     }

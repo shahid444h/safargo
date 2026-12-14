@@ -353,10 +353,16 @@ export const webApi = {
       body: JSON.stringify(body),
     }),
 
-  loginOperator: (identifier: string, password: string, requireSmsOtp = true) =>
+  loginOperator: (
+    identifier: string,
+    password: string,
+    requireSmsOtp = true,
+    otpChannel: 'sms' | 'email' = 'email'
+  ) =>
     req<
       | {
           verificationRequired: true;
+          channel?: 'sms' | 'email';
           role: 'operator';
           purpose: 'operator_login_otp';
           target: string;
@@ -378,6 +384,7 @@ export const webApi = {
         password,
         requireApproved: false,
         requireSmsOtp,
+        otpChannel,
       }),
     }),
 

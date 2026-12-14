@@ -69,7 +69,7 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
   const [showLoginPw, setShowLoginPw] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [loginViaEmailOtp, setLoginViaEmailOtp] = useState(false);
-  const [loginOtpChannel, setLoginOtpChannel] = useState<'sms' | 'email'>('sms');
+  const [loginOtpChannel, setLoginOtpChannel] = useState<'sms' | 'email'>('email');
   const [loginOtpStep, setLoginOtpStep] = useState<'credentials' | 'otp'>('credentials');
   const [loginOtpTarget, setLoginOtpTarget] = useState('');
   const [loginOtpMasked, setLoginOtpMasked] = useState('');
@@ -199,15 +199,17 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
     }
     setLoading(true);
     try {
-      const res = await webApi.loginOperator(loginEmail.trim(), loginPassword, true);
+      const res = await webApi.loginOperator(loginEmail.trim(), loginPassword, true, 'email');
       if ('verificationRequired' in res && res.verificationRequired) {
-        setLoginOtpChannel('sms');
+        setLoginOtpChannel(res.channel || 'email');
         setLoginOtpTarget(res.target);
         setLoginOtpMasked(res.maskedTarget);
         setLoginOtpCode('');
         setLoginOtpResendSec(res.resendAfterSeconds || 30);
         setLoginOtpStep('otp');
-        setAuthSuccess(`6-digit SMS OTP sent to dispatch mobile ${res.maskedTarget}.`);
+        setAuthSuccess(
+          `6-digit ${(res.channel || 'email') === 'email' ? 'Email' : 'SMS'} OTP sent to ${res.maskedTarget}.`
+        );
         return;
       }
       setOperatorToken(res.token, rememberMe);
@@ -228,7 +230,7 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
     setAuthSuccess('');
     const cleanOtp = loginOtpCode.replace(/\s+/g, '');
     if (cleanOtp.length !== 6) {
-      setAuthError('Enter the 6-digit SMS verification code.');
+      setAuthError('Enter the 6-digit verification code.');
       return;
     }
     setLoading(true);
@@ -239,11 +241,11 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
         cleanOtp
       );
       if (!verified.verified || !verified.token || !verified.operator) {
-        throw new Error('SMS OTP verification did not return a valid session.');
+        throw new Error('OTP verification did not return a valid session.');
       }
       setOperatorToken(verified.token, rememberMe);
       setRememberedOperatorEmail(rememberMe ? loginEmail.trim() : null);
-      setAuthSuccess('SMS OTP verified! Loading your SafarGo Fleet Console...');
+      setAuthSuccess('Email OTP verified! Loading your SafarGo Fleet Console...');
       setLoginPassword('');
       onAuthenticated(verified.token, verified.operator);
     } catch (err) {
@@ -351,27 +353,29 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
     }
   };
 
-  const sendSignupSmsOtp = async () => {
+  const sendSignupEmailOtp = async () => {
     setAuthError('');
     setAuthSuccess('');
-    if (!regForm.phone.trim()) {
-      setAuthError('Enter your dispatch mobile number first.');
+    const signupEmail = (regForm.loginEmail || regForm.contactEmail || '').trim().toLowerCase();
+    if (!signupEmail || !signupEmail.includes('@')) {
+      setAuthError('Enter a valid official or portal login email address first.');
       setOnboardStep(1);
       return;
     }
     setLoading(true);
     try {
       const otpRes = await webApi.sendSmsOtp(
-        regForm.phone.trim(),
+        signupEmail,
         'operator_signup',
-        regCountryCode
+        regCountryCode,
+        'email'
       );
       setRegOtpTarget(otpRes.target);
       setRegOtpMasked(otpRes.maskedTarget);
       setRegOtpResendSec(otpRes.resendAfterSeconds || 30);
       setRegOtpCode('');
       setOnboardStep(4);
-      setAuthSuccess(`6-digit SMS OTP sent to ${otpRes.maskedTarget}.`);
+      setAuthSuccess(`6-digit Email OTP sent to ${otpRes.maskedTarget}.`);
     } catch (err) {
       setAuthError((err as Error).message);
     } finally {
@@ -396,33 +400,34 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
       return;
     }
     if (onboardStep < 4) {
-      await sendSignupSmsOtp();
+      await sendSignupEmailOtp();
       return;
     }
     const cleanOtp = regOtpCode.replace(/\s+/g, '');
     if (cleanOtp.length !== 6) {
-      setAuthError('Enter the 6-digit SMS verification code.');
+      setAuthError('Enter the 6-digit Email verification code.');
       return;
     }
+    const signupEmail = (regForm.loginEmail || regForm.contactEmail || '').trim().toLowerCase();
     setLoading(true);
     try {
       const verified = await webApi.verifySmsOtp(
-        regOtpTarget || regForm.phone.trim(),
+        regOtpTarget || signupEmail,
         'operator_signup',
         cleanOtp,
         regCountryCode
       );
       if (!verified.verified || !verified.verificationProofToken) {
-        throw new Error('SMS OTP verification failed.');
+        throw new Error('Email OTP verification failed.');
       }
       const res = await webApi.registerOperator({
         name: regForm.name,
         code: regForm.code,
         hqCity: regForm.hqCity,
-        phone: verified.phone || regOtpTarget || regForm.phone,
+        phone: regForm.phone,
         countryCode: regCountryCode,
-        requireSmsOtp: true,
-        smsVerificationToken: verified.verificationProofToken,
+        requireEmailOtp: true,
+        emailVerificationToken: verified.verificationProofToken,
         contactEmail: regForm.contactEmail,
         loginEmail: regForm.loginEmail || regForm.contactEmail,
         password: regForm.password,
@@ -671,7 +676,7 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                 <>
                   <div className="op-heading-group">
                     <h2>Welcome Back</h2>
-                    <p>Sign in with password + SMS OTP or a 6-digit Email OTP code.</p>
+                    <p>Sign in with password + Email OTP or a 6-digit Email OTP code.</p>
                   </div>
 
                   <div className="op-segmented" style={{ marginBottom: 16, width: '100%' }}>
@@ -685,7 +690,7 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                         setAuthSuccess('');
                       }}
                     >
-                      Password + SMS OTP
+                      Password + Email OTP
                     </button>
                     <button
                       type="button"
@@ -772,16 +777,14 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                       {loading ? (
                         <>
                           <span className="op-spinner" />
-                          <span>
-                            {loginViaEmailOtp ? 'Sending Email OTP...' : 'Sending SMS OTP...'}
-                          </span>
+                          <span>Sending Email OTP...</span>
                         </>
                       ) : (
                         <>
                           <span>
                             {loginViaEmailOtp
                               ? 'Send Sign-In Email OTP'
-                              : 'Continue & Verify SMS OTP'}
+                              : 'Continue & Verify Email OTP'}
                           </span>
                           <ArrowRight size={17} />
                         </>
@@ -959,7 +962,7 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                     { n: 1, label: '1. Company' },
                     { n: 2, label: '2. Credentials' },
                     { n: 3, label: '3. Fleet' },
-                    { n: 4, label: '4. SMS OTP' },
+                    { n: 4, label: '4. Email OTP' },
                   ].map((s) => (
                     <button
                       type="button"
@@ -1021,7 +1024,7 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                       </div>
                     </div>
                     <div className="op-field">
-                      <label>Dispatch Mobile Number (SMS OTP Required) *</label>
+                      <label>Dispatch Mobile Number *</label>
                       <input
                         placeholder={
                           regCountryCode === 'IN'
@@ -1276,11 +1279,11 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                         {loading ? (
                           <>
                             <span className="op-spinner" />
-                            <span>Sending SMS OTP...</span>
+                            <span>Sending Email OTP...</span>
                           </>
                         ) : (
                           <>
-                            <span>Verify Mobile via SMS OTP</span>
+                            <span>Verify Email via Email OTP</span>
                             <ArrowRight size={17} />
                           </>
                         )}
@@ -1294,14 +1297,14 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                     <div className="op-alert op-alert-success" style={{ marginBottom: 4 }}>
                       <ShieldCheck size={17} />
                       <span>
-                        We sent a 6-digit SMS verification code to{' '}
+                        We sent a 6-digit Email verification code to{' '}
                         <strong>{regOtpMasked || regOtpTarget}</strong>. Enter it below to
-                        verify your company mobile and create your account.
+                        verify your operator email and create your account.
                       </span>
                     </div>
 
                     <div className="op-field">
-                      <label htmlFor="op-signup-otp">6-Digit SMS OTP Code *</label>
+                      <label htmlFor="op-signup-otp">6-Digit Email OTP Code *</label>
                       <div className="op-input-wrap">
                         <KeyRound size={17} className="op-input-icon" />
                         <input
@@ -1325,18 +1328,18 @@ export const OperatorAuthScreen: React.FC<OperatorAuthScreenProps> = ({
                         type="button"
                         className="op-text-link"
                         disabled={regOtpResendSec > 0 || loading}
-                        onClick={() => sendSignupSmsOtp()}
+                        onClick={() => sendSignupEmailOtp()}
                       >
                         {regOtpResendSec > 0
-                          ? `Resend SMS OTP in ${regOtpResendSec}s`
-                          : 'Resend SMS OTP'}
+                          ? `Resend Email OTP in ${regOtpResendSec}s`
+                          : 'Resend Email OTP'}
                       </button>
                       <button
                         type="button"
                         className="op-text-link"
                         onClick={() => setOnboardStep(1)}
                       >
-                        Change Dispatch Number
+                        Change Email Address
                       </button>
                     </div>
 

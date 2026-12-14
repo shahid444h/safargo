@@ -21,3 +21,6 @@ backend/data/uploads/
 *.log
 npm-debug.log*
 .DS_Store
+*.apk
+*.aab
+*.ipa

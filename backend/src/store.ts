@@ -29,6 +29,7 @@ import { REWARD_CATALOG } from './seed';
 import {
   checkTwilioVerificationCode,
   dispatchVerificationCode,
+  isTwilioSmsEnabled,
   maskTarget,
   sendOperatorReviewEscalationEmail,
 } from './verificationMailer';
@@ -668,7 +669,7 @@ export class SafarGoStore {
 
     const dupPax = this.passengers.find((p) => {
       if (p.id === excludeAccountId) return false;
-      if (p.accountStatus === 'pending_verification' && !p.mobileVerified) return false;
+      if (p.accountStatus === 'pending_verification' && !p.mobileVerified && !p.emailVerified) return false;
       const paxE164 =
         p.phoneE164 || normalizePhoneNumber(p.phone || '', (p.countryCode as CountryCode) || 'SA').e164;
       return paxE164 === targetE164;
@@ -751,6 +752,7 @@ export class SafarGoStore {
     password: string;
     countryCode?: string;
     requireOtp?: boolean;
+    otpChannel?: 'sms' | 'email';
   }) {
     const cleanName = (input.name || '').trim();
     const cleanEmail = (input.email || '').trim().toLowerCase();
@@ -854,6 +856,34 @@ export class SafarGoStore {
     }
 
     if (input.requireOtp) {
+      const useEmailOtpForSignup =
+        input.otpChannel === 'email' || (this.persistenceEnabled && !isTwilioSmsEnabled());
+
+      if (useEmailOtpForSignup) {
+        const emailOtp = await this.requestOtp({
+          target: cleanEmail,
+          channel: 'email',
+          purpose: 'register_mobile',
+          accountId: passenger.id,
+          role: 'passenger',
+          bypassCooldown: true,
+        });
+        this.bumpSync();
+        return {
+          verificationRequired: true,
+          otpChannel: 'email' as const,
+          otpTarget: cleanEmail,
+          maskedTarget: emailOtp.maskedTarget,
+          passenger: sanitizePassenger(passenger),
+          phone: phoneParsed.e164,
+          email: cleanEmail,
+          maskedPhone: maskTarget(phoneParsed.e164, 'sms'),
+          maskedEmail: emailOtp.maskedTarget,
+          expiresInSeconds: emailOtp.expiresInSeconds,
+          resendAfterSeconds: emailOtp.resendAfterSeconds,
+        };
+      }
+
       const mobileOtp = await this.requestOtp({
         target: phoneParsed.e164,
         channel: 'sms',
@@ -873,6 +903,9 @@ export class SafarGoStore {
       this.bumpSync();
       return {
         verificationRequired: true,
+        otpChannel: 'sms' as const,
+        otpTarget: phoneParsed.e164,
+        maskedTarget: mobileOtp.maskedTarget,
         passenger: sanitizePassenger(passenger),
         phone: phoneParsed.e164,
         email: cleanEmail,
@@ -913,9 +946,10 @@ export class SafarGoStore {
     pax.phoneE164 = parsed.e164;
     pax.countryCode = parsed.countryCode;
     pax.mobileVerified = false;
+    const useEmailOtp = this.persistenceEnabled && !isTwilioSmsEnabled();
     const otpRes = await this.requestOtp({
-      target: parsed.e164,
-      channel: 'sms',
+      target: useEmailOtp ? pax.email.toLowerCase() : parsed.e164,
+      channel: useEmailOtp ? 'email' : 'sms',
       purpose: 'register_mobile',
       accountId: pax.id,
       role: 'passenger',
@@ -925,6 +959,8 @@ export class SafarGoStore {
     return {
       passenger: sanitizePassenger(pax),
       phone: parsed.e164,
+      otpChannel: otpRes.channel,
+      otpTarget: otpRes.target,
       maskedPhone: otpRes.maskedTarget,
       expiresInSeconds: otpRes.expiresInSeconds,
       resendAfterSeconds: otpRes.resendAfterSeconds,
@@ -941,10 +977,56 @@ export class SafarGoStore {
     bypassCooldown?: boolean;
   }) {
     const raw = (input.target || '').trim();
-    const inferredChannel: 'sms' | 'email' =
+    let inferredChannel: 'sms' | 'email' =
       input.channel || (raw.includes('@') ? 'email' : 'sms');
 
+    // When Twilio SMS OTP is disabled in runtime, automatically route SMS requests to Email OTP
+    if (inferredChannel === 'sms' && this.persistenceEnabled && !isTwilioSmsEnabled()) {
+      inferredChannel = 'email';
+    }
+
     let normalizedTarget = raw.toLowerCase();
+    let effectivePurpose = input.purpose;
+    let effectiveAccountId = input.accountId;
+    let effectiveRole = input.role;
+
+    if (inferredChannel === 'email' && !normalizedTarget.includes('@')) {
+      const region = ((input.countryCode || 'IN').toUpperCase() || 'IN') as CountryCode;
+      const parsedPhone = normalizePhoneNumber(raw, region);
+      const lookupPhone = parsedPhone.valid ? parsedPhone.e164 : raw;
+      const matchedPax =
+        (effectiveAccountId && this.passengers.find((p) => p.id === effectiveAccountId)) ||
+        this.findPassengerByIdentifier(lookupPhone);
+      const matchedOp =
+        (effectiveAccountId && this.operators.find((o) => o.id === effectiveAccountId)) ||
+        this.operators.find(
+          (o) =>
+            (o.phone &&
+              (normalizePhoneNumber(o.phone, region).e164 === lookupPhone ||
+                normalizePhoneNumber(o.phone, 'SA').e164 === lookupPhone)) ||
+            o.code.toLowerCase() === normalizedTarget
+        );
+
+      if (effectivePurpose === 'operator_login_otp' && matchedOp) {
+        normalizedTarget = (matchedOp.loginEmail || matchedOp.contactEmail || '').toLowerCase();
+        effectiveAccountId = matchedOp.id;
+        effectiveRole = 'operator';
+      } else if (matchedPax && effectivePurpose !== 'operator_login_otp') {
+        normalizedTarget = matchedPax.email.toLowerCase();
+        effectiveAccountId = matchedPax.id;
+        effectiveRole = 'passenger';
+      } else if (matchedOp && (effectivePurpose === 'login_otp' || effectivePurpose === 'reset_password')) {
+        normalizedTarget = (matchedOp.loginEmail || matchedOp.contactEmail || '').toLowerCase();
+        effectivePurpose = effectivePurpose === 'login_otp' ? 'operator_login_otp' : effectivePurpose;
+        effectiveAccountId = matchedOp.id;
+        effectiveRole = 'operator';
+      } else if (!normalizedTarget.includes('@')) {
+        const err = new Error('No SafarGo account with a verified email was found for that mobile number.');
+        (err as any).status = 404;
+        throw err;
+      }
+    }
+
     if (inferredChannel === 'sms') {
       const parsed = normalizePhoneNumber(
         raw,
@@ -958,10 +1040,6 @@ export class SafarGoStore {
       throw new Error('Please provide a valid email address.');
     }
 
-    let effectivePurpose = input.purpose;
-    let effectiveAccountId = input.accountId;
-    let effectiveRole = input.role;
-
     if (
       inferredChannel === 'sms' &&
       (effectivePurpose === 'register_mobile' || effectivePurpose === 'operator_signup')
@@ -971,6 +1049,15 @@ export class SafarGoStore {
         input.countryCode || 'IN',
         effectiveAccountId
       );
+    }
+
+    if (inferredChannel === 'email' && effectivePurpose === 'operator_signup') {
+      const existingOp = this.operators.find(
+        (o) => (o.loginEmail || o.contactEmail || '').toLowerCase() === normalizedTarget
+      );
+      if (existingOp) {
+        throw new Error(`An operator account with login ${normalizedTarget} already exists.`);
+      }
     }
 
     if (effectivePurpose === 'login_otp' && !effectiveAccountId) {
@@ -1145,9 +1232,24 @@ export class SafarGoStore {
       if (parsed.valid) lookupTarget = parsed.e164;
     }
 
-    const challenge = this.otpChallenges.find(
+    let challenge = this.otpChallenges.find(
       (c) => c.target === lookupTarget && c.purpose === input.purpose
     );
+    if (!challenge && !isEmail) {
+      const paxByPhone = this.findPassengerByIdentifier(lookupTarget);
+      const opByPhone = this.operators.find(
+        (o) =>
+          o.phone &&
+          (normalizePhoneNumber(o.phone, 'IN').e164 === lookupTarget ||
+            normalizePhoneNumber(o.phone, 'SA').e164 === lookupTarget)
+      );
+      const fallbackAccountId = paxByPhone?.id || opByPhone?.id;
+      if (fallbackAccountId) {
+        challenge = this.otpChallenges.find(
+          (c) => c.accountId === fallbackAccountId && c.purpose === input.purpose
+        );
+      }
+    }
     if (!challenge) {
       const err = new Error('No active verification request found. Please request a new code.');
       (err as any).status = 404;
@@ -1197,22 +1299,29 @@ export class SafarGoStore {
         throw new Error('Customer account not found.');
       }
       this.assertPhoneNotRegisteredAcrossAccounts(
-        lookupTarget,
-        input.countryCode || 'IN',
+        pax.phoneE164 || pax.phone,
+        pax.countryCode || input.countryCode || 'IN',
         pax.id
       );
       pax.accountStatus = 'active';
-      pax.mobileVerified = true;
+      if (challenge.channel === 'email') {
+        pax.emailVerified = true;
+      } else {
+        pax.mobileVerified = true;
+      }
       const session = this.issueSession('passenger', pax.email, { userId: pax.id });
       this.addNotification(
         pax.id,
         'Welcome to SafarGo!',
-        'Your mobile number is verified and your SafarGo account is active.',
+        challenge.channel === 'email'
+          ? 'Your email address is verified and your SafarGo account is active.'
+          : 'Your mobile number is verified and your SafarGo account is active.',
         'loyalty'
       );
       this.bumpSync();
       return {
         verified: true,
+        channel: challenge.channel,
         token: session.token,
         role: 'passenger' as const,
         passenger: sanitizePassenger(pax),
@@ -1291,15 +1400,18 @@ export class SafarGoStore {
     }
 
     if (input.purpose === 'operator_signup') {
-      this.assertPhoneNotRegisteredAcrossAccounts(lookupTarget, input.countryCode || 'IN');
+      if (challenge.channel === 'sms') {
+        this.assertPhoneNotRegisteredAcrossAccounts(lookupTarget, input.countryCode || 'IN');
+      }
       const proofToken = `opv_${uuidv4().replace(/-/g, '')}`;
       challenge.verificationProofToken = proofToken;
       challenge.verificationProofExpiresAtMs = Date.now() + 15 * 60_000;
       this.persist();
       return {
         verified: true,
+        channel: challenge.channel,
         verificationProofToken: proofToken,
-        phone: lookupTarget,
+        ...(challenge.channel === 'email' ? { email: lookupTarget } : { phone: lookupTarget }),
       };
     }
 
@@ -1320,6 +1432,7 @@ export class SafarGoStore {
     identifier: string;
     rolePreference?: 'passenger' | 'operator';
     countryCode?: string;
+    otpChannel?: 'sms' | 'email';
   }) {
     const cleanId = (input.identifier || '').trim();
     if (!cleanId) {
@@ -1354,8 +1467,10 @@ export class SafarGoStore {
     const pax = this.findPassengerByIdentifier(cleanId);
     if (pax) {
       const isEmail = cleanId.includes('@');
-      const target = isEmail ? pax.email.toLowerCase() : (pax.phoneE164 || pax.phone);
-      const channel: 'sms' | 'email' = isEmail ? 'email' : 'sms';
+      const forceEmail = input.otpChannel === 'email' || (this.persistenceEnabled && !isTwilioSmsEnabled());
+      const useEmail = isEmail || forceEmail;
+      const target = useEmail ? pax.email.toLowerCase() : (pax.phoneE164 || pax.phone);
+      const channel: 'sms' | 'email' = useEmail ? 'email' : 'sms';
       const otpRes = await this.requestOtp({
         target,
         channel,
@@ -1473,7 +1588,8 @@ export class SafarGoStore {
   public async loginPassengerWithOtp(
     identifier: string,
     password: string,
-    requireSmsOtp = false
+    requireSmsOtp = false,
+    otpChannel?: 'sms' | 'email'
   ) {
     const cleanId = (identifier || '').trim();
     const passenger = this.findPassengerByIdentifier(cleanId);
@@ -1487,7 +1603,7 @@ export class SafarGoStore {
       throw new Error('This passenger account was rejected by Admin.');
     }
     if (passenger.accountStatus === 'pending_verification') {
-      const err = new Error('Please verify your mobile number with the OTP sent to complete registration.');
+      const err = new Error('Please verify your account with the OTP sent to complete registration.');
       (err as any).status = 403;
       (err as any).code = 'MOBILE_VERIFICATION_REQUIRED';
       (err as any).phone = passenger.phone;
@@ -1496,6 +1612,28 @@ export class SafarGoStore {
     }
 
     if (requireSmsOtp) {
+      const useEmail = otpChannel === 'email' || (this.persistenceEnabled && !isTwilioSmsEnabled());
+      if (useEmail && passenger.email) {
+        const otpRes = await this.requestOtp({
+          target: passenger.email.toLowerCase(),
+          channel: 'email',
+          purpose: 'login_otp',
+          accountId: passenger.id,
+          role: 'passenger',
+          bypassCooldown: true,
+        });
+        return {
+          verificationRequired: true,
+          channel: 'email' as const,
+          role: 'passenger' as const,
+          purpose: 'login_otp' as const,
+          target: otpRes.target,
+          maskedTarget: otpRes.maskedTarget,
+          phone: passenger.phone,
+          expiresInSeconds: otpRes.expiresInSeconds,
+          resendAfterSeconds: otpRes.resendAfterSeconds,
+        };
+      }
       const parsed = normalizePhoneNumber(
         passenger.phoneE164 || passenger.phone,
         ((passenger.countryCode || 'IN').toUpperCase() || 'IN') as CountryCode
@@ -1512,6 +1650,7 @@ export class SafarGoStore {
         });
         return {
           verificationRequired: true,
+          channel: 'sms' as const,
           role: 'passenger' as const,
           purpose: 'login_otp' as const,
           target: otpRes.target,
@@ -1554,7 +1693,8 @@ export class SafarGoStore {
   public async loginUnifiedWithOtp(
     identifier: string,
     password: string,
-    requireSmsOtp = false
+    requireSmsOtp = false,
+    otpChannel?: 'sms' | 'email'
   ) {
     const rawId = (identifier || '').trim();
     const cleanId = rawId.toLowerCase();
@@ -1569,10 +1709,11 @@ export class SafarGoStore {
       return this.loginOperatorWithOtp(cleanId, password, {
         requireApproved: true,
         requireSmsOtp,
+        otpChannel,
       });
     }
     if (pax && pax.passwordHash === hashPassword(password)) {
-      return this.loginPassengerWithOtp(rawId, password, requireSmsOtp);
+      return this.loginPassengerWithOtp(rawId, password, requireSmsOtp, otpChannel);
     }
     if (op && !pax) {
       this.loginOperator(cleanId, password, { requireApproved: true });
@@ -4078,6 +4219,8 @@ export class SafarGoStore {
     countryCode?: string;
     requireSmsOtp?: boolean;
     smsVerificationToken?: string;
+    requireEmailOtp?: boolean;
+    emailVerificationToken?: string;
     hqCity?: string;
     taxId?: string;
     fleetSize?: number;
@@ -4101,26 +4244,49 @@ export class SafarGoStore {
 
     let formattedPhone = input.phone?.trim();
     let mobileVerified = false;
-    if (input.requireSmsOtp) {
+    const verificationToken = input.emailVerificationToken || input.smsVerificationToken;
+    if (input.requireEmailOtp || (verificationToken && !input.smsVerificationToken)) {
+      const challenge = this.otpChallenges.find(
+        (c) =>
+          c.purpose === 'operator_signup' &&
+          c.target === loginEmail &&
+          c.verificationProofToken &&
+          c.verificationProofToken === verificationToken
+      );
+      if (!challenge || !challenge.verificationProofExpiresAtMs) {
+        throw new Error('Operator email must be verified via Email OTP before creating account.');
+      }
+      if (challenge.verificationProofExpiresAtMs < Date.now()) {
+        throw new Error('Email OTP verification expired. Please verify your email again.');
+      }
+      challenge.verificationProofToken = undefined;
+      challenge.verificationProofExpiresAtMs = undefined;
+      if (formattedPhone) {
+        formattedPhone = this.assertPhoneNotRegisteredAcrossAccounts(
+          formattedPhone,
+          input.countryCode || 'IN'
+        );
+      }
+    } else if (input.requireSmsOtp) {
       const parsed = normalizePhoneNumber(
         formattedPhone || '',
         ((input.countryCode || 'IN').toUpperCase() || 'IN') as CountryCode
       );
       if (!parsed.valid) {
-        throw new Error('A valid dispatch mobile number is required for SMS OTP verification.');
+        throw new Error('A valid dispatch mobile number is required for verification.');
       }
       const challenge = this.otpChallenges.find(
         (c) =>
           c.purpose === 'operator_signup' &&
-          c.target === parsed.e164 &&
+          (c.target === parsed.e164 || c.target === loginEmail) &&
           c.verificationProofToken &&
-          c.verificationProofToken === input.smsVerificationToken
+          c.verificationProofToken === verificationToken
       );
       if (!challenge || !challenge.verificationProofExpiresAtMs) {
-        throw new Error('Dispatch mobile number must be verified via SMS OTP before creating account.');
+        throw new Error('Operator account must be verified via OTP before creating account.');
       }
       if (challenge.verificationProofExpiresAtMs < Date.now()) {
-        throw new Error('SMS OTP verification expired. Please verify your mobile number again.');
+        throw new Error('OTP verification expired. Please verify again.');
       }
       challenge.verificationProofToken = undefined;
       challenge.verificationProofExpiresAtMs = undefined;
@@ -4128,7 +4294,7 @@ export class SafarGoStore {
         parsed.e164,
         input.countryCode || 'IN'
       );
-      mobileVerified = true;
+      mobileVerified = challenge.channel === 'sms';
     } else if (formattedPhone) {
       formattedPhone = this.assertPhoneNotRegisteredAcrossAccounts(
         formattedPhone,
@@ -4182,7 +4348,7 @@ export class SafarGoStore {
   public async loginOperatorWithOtp(
     identifier: string,
     password: string,
-    options?: { requireApproved?: boolean; requireSmsOtp?: boolean }
+    options?: { requireApproved?: boolean; requireSmsOtp?: boolean; otpChannel?: 'sms' | 'email' }
   ) {
     const cleanId = identifier.trim().toLowerCase();
     const op = this.operators.find(
@@ -4206,12 +4372,14 @@ export class SafarGoStore {
       );
     }
 
-    if (options?.requireSmsOtp && op.phone) {
-      const parsed = normalizePhoneNumber(op.phone, 'IN');
-      if (parsed.valid) {
+    if (options?.requireSmsOtp) {
+      const useEmail =
+        options?.otpChannel === 'email' || (this.persistenceEnabled && !isTwilioSmsEnabled());
+      const opEmail = (op.loginEmail || op.contactEmail || '').trim().toLowerCase();
+      if (useEmail && opEmail) {
         const otpRes = await this.requestOtp({
-          target: parsed.e164,
-          channel: 'sms',
+          target: opEmail,
+          channel: 'email',
           purpose: 'operator_login_otp',
           accountId: op.id,
           role: 'operator',
@@ -4219,14 +4387,39 @@ export class SafarGoStore {
         });
         return {
           verificationRequired: true,
+          channel: 'email' as const,
           role: 'operator' as const,
           purpose: 'operator_login_otp' as const,
           target: otpRes.target,
           maskedTarget: otpRes.maskedTarget,
-          phone: otpRes.target,
+          phone: op.phone || '',
           expiresInSeconds: otpRes.expiresInSeconds,
           resendAfterSeconds: otpRes.resendAfterSeconds,
         };
+      }
+      if (op.phone) {
+        const parsed = normalizePhoneNumber(op.phone, 'IN');
+        if (parsed.valid) {
+          const otpRes = await this.requestOtp({
+            target: parsed.e164,
+            channel: 'sms',
+            purpose: 'operator_login_otp',
+            accountId: op.id,
+            role: 'operator',
+            bypassCooldown: true,
+          });
+          return {
+            verificationRequired: true,
+            channel: 'sms' as const,
+            role: 'operator' as const,
+            purpose: 'operator_login_otp' as const,
+            target: otpRes.target,
+            maskedTarget: otpRes.maskedTarget,
+            phone: otpRes.target,
+            expiresInSeconds: otpRes.expiresInSeconds,
+            resendAfterSeconds: otpRes.resendAfterSeconds,
+          };
+        }
       }
     }
 

@@ -630,10 +630,14 @@ export const safargoApi = {
     password: string;
     countryCode?: string;
     requireOtp?: boolean;
+    otpChannel?: 'sms' | 'email';
   }) =>
     request<{
       token?: string;
       verificationRequired?: boolean;
+      otpChannel?: 'sms' | 'email';
+      otpTarget?: string;
+      maskedTarget?: string;
       phone?: string;
       email?: string;
       maskedPhone?: string;
@@ -650,6 +654,8 @@ export const safargoApi = {
     request<{
       passenger: LoyaltyAccount & { id?: string };
       phone: string;
+      otpChannel?: 'sms' | 'email';
+      otpTarget?: string;
       maskedPhone: string;
       expiresInSeconds: number;
       resendAfterSeconds: number;
@@ -729,7 +735,11 @@ export const safargoApi = {
       body: JSON.stringify({ email, code }),
     }),
 
-  forgotPassword: (identifier: string, countryCode?: string) =>
+  forgotPassword: (
+    identifier: string,
+    countryCode?: string,
+    otpChannel: 'sms' | 'email' = 'email'
+  ) =>
     request<{
       ok: boolean;
       target: string;
@@ -740,7 +750,7 @@ export const safargoApi = {
       resendAfterSeconds: number;
     }>('/auth/password/forgot', {
       method: 'POST',
-      body: JSON.stringify({ identifier, countryCode }),
+      body: JSON.stringify({ identifier, countryCode, otpChannel }),
     }),
 
   resetPassword: (target: string, resetToken: string, newPassword: string) =>
@@ -764,10 +774,16 @@ export const safargoApi = {
       }
     ),
 
-  unifiedLogin: (identifier: string, password: string, requireSmsOtp = false) =>
+  unifiedLogin: (
+    identifier: string,
+    password: string,
+    requireSmsOtp = false,
+    otpChannel: 'sms' | 'email' = 'email'
+  ) =>
     request<
       | {
           verificationRequired: true;
+          channel?: 'sms' | 'email';
           role: 'passenger' | 'operator';
           purpose: 'login_otp' | 'operator_login_otp';
           target: string;
@@ -792,7 +808,7 @@ export const safargoApi = {
         }
     >('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ identifier, password, requireSmsOtp }),
+      body: JSON.stringify({ identifier, password, requireSmsOtp, otpChannel }),
     }),
 
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),

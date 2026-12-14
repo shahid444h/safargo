@@ -171,6 +171,8 @@ test('dispatchVerificationCode sends via Twilio Messages API when Twilio credent
   const prevSid = process.env.TWILIO_ACCOUNT_SID;
   const prevTok = process.env.TWILIO_AUTH_TOKEN;
   const prevFrom = process.env.TWILIO_FROM_NUMBER;
+  const prevEnable = process.env.ENABLE_TWILIO_SMS_OTP;
+  const prevDisable = process.env.DISABLE_TWILIO_SMS_OTP;
   const prevFetch = globalThis.fetch;
 
   let capturedUrl = '';
@@ -179,6 +181,8 @@ test('dispatchVerificationCode sends via Twilio Messages API when Twilio credent
   let mockStatus = 201;
   let mockResponse: any = { sid: 'SM123456' };
 
+  process.env.ENABLE_TWILIO_SMS_OTP = 'true';
+  delete process.env.DISABLE_TWILIO_SMS_OTP;
   process.env.TWILIO_ACCOUNT_SID = 'AC_TEST_SID';
   process.env.TWILIO_AUTH_TOKEN = 'test_auth_token';
   process.env.TWILIO_FROM_NUMBER = '+15550001111';
@@ -239,6 +243,10 @@ test('dispatchVerificationCode sends via Twilio Messages API when Twilio credent
     else process.env.TWILIO_AUTH_TOKEN = prevTok;
     if (prevFrom === undefined) delete process.env.TWILIO_FROM_NUMBER;
     else process.env.TWILIO_FROM_NUMBER = prevFrom;
+    if (prevEnable === undefined) delete process.env.ENABLE_TWILIO_SMS_OTP;
+    else process.env.ENABLE_TWILIO_SMS_OTP = prevEnable;
+    if (prevDisable === undefined) delete process.env.DISABLE_TWILIO_SMS_OTP;
+    else process.env.DISABLE_TWILIO_SMS_OTP = prevDisable;
   }
 });
 
@@ -246,11 +254,15 @@ test('Twilio Verify v2 dispatches Verification and approves valid VerificationCh
   const prevSid = process.env.TWILIO_ACCOUNT_SID;
   const prevTok = process.env.TWILIO_AUTH_TOKEN;
   const prevVsid = process.env.TWILIO_VERIFY_SERVICE_SID;
+  const prevEnable = process.env.ENABLE_TWILIO_SMS_OTP;
+  const prevDisable = process.env.DISABLE_TWILIO_SMS_OTP;
   const prevFetch = globalThis.fetch;
 
   const calls: string[] = [];
   let checkValid = true;
 
+  process.env.ENABLE_TWILIO_SMS_OTP = 'true';
+  delete process.env.DISABLE_TWILIO_SMS_OTP;
   process.env.TWILIO_ACCOUNT_SID = 'AC_TEST_SID';
   process.env.TWILIO_AUTH_TOKEN = '0123456789abcdef0123456789abcdef';
   process.env.TWILIO_VERIFY_SERVICE_SID = 'VA_TEST_SERVICE_SID';
@@ -297,5 +309,46 @@ test('Twilio Verify v2 dispatches Verification and approves valid VerificationCh
     else process.env.TWILIO_AUTH_TOKEN = prevTok;
     if (prevVsid === undefined) delete process.env.TWILIO_VERIFY_SERVICE_SID;
     else process.env.TWILIO_VERIFY_SERVICE_SID = prevVsid;
+    if (prevEnable === undefined) delete process.env.ENABLE_TWILIO_SMS_OTP;
+    else process.env.ENABLE_TWILIO_SMS_OTP = prevEnable;
+    if (prevDisable === undefined) delete process.env.DISABLE_TWILIO_SMS_OTP;
+    else process.env.DISABLE_TWILIO_SMS_OTP = prevDisable;
+  }
+});
+
+test('Twilio SMS OTP stays disabled when DISABLE_TWILIO_SMS_OTP=true even if Twilio keys exist', async () => {
+  const prevSid = process.env.TWILIO_ACCOUNT_SID;
+  const prevTok = process.env.TWILIO_AUTH_TOKEN;
+  const prevVsid = process.env.TWILIO_VERIFY_SERVICE_SID;
+  const prevEnable = process.env.ENABLE_TWILIO_SMS_OTP;
+  const prevDisable = process.env.DISABLE_TWILIO_SMS_OTP;
+
+  process.env.TWILIO_ACCOUNT_SID = 'AC_TEST_SID';
+  process.env.TWILIO_AUTH_TOKEN = 'test_auth_token';
+  process.env.TWILIO_VERIFY_SERVICE_SID = 'VA_TEST_SERVICE_SID';
+  process.env.DISABLE_TWILIO_SMS_OTP = 'true';
+  process.env.ENABLE_TWILIO_SMS_OTP = 'false';
+
+  try {
+    const provider = await dispatchVerificationCode({
+      channel: 'sms',
+      target: '+917995634903',
+      purpose: 'register_mobile',
+      code: '654321',
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      writeSandbox: false,
+    });
+    assert.equal(provider, 'sandbox_outbox');
+  } finally {
+    if (prevSid === undefined) delete process.env.TWILIO_ACCOUNT_SID;
+    else process.env.TWILIO_ACCOUNT_SID = prevSid;
+    if (prevTok === undefined) delete process.env.TWILIO_AUTH_TOKEN;
+    else process.env.TWILIO_AUTH_TOKEN = prevTok;
+    if (prevVsid === undefined) delete process.env.TWILIO_VERIFY_SERVICE_SID;
+    else process.env.TWILIO_VERIFY_SERVICE_SID = prevVsid;
+    if (prevEnable === undefined) delete process.env.ENABLE_TWILIO_SMS_OTP;
+    else process.env.ENABLE_TWILIO_SMS_OTP = prevEnable;
+    if (prevDisable === undefined) delete process.env.DISABLE_TWILIO_SMS_OTP;
+    else process.env.DISABLE_TWILIO_SMS_OTP = prevDisable;
   }
 });

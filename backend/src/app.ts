@@ -39,6 +39,7 @@ import { generateOperatorStatementPdf, generateSingleSeatTicketPdf } from './pdf
 import {
   getConfiguredEmailProvider,
   getConfiguredSmsProvider,
+  isTwilioSmsEnabled,
   sendOnboardingConfirmationEmail,
   sendOperatorReviewEscalationEmail,
 } from './verificationMailer';
@@ -362,9 +363,20 @@ export function createApp(
   });
 
   // --- AUTH: PASSENGER, OPERATOR, ADMIN, OTP & PASSWORD RECOVERY ---
+  app.get('/api/auth/otp/config', (_req: Request, res: Response) => {
+    const smsEnabled = isTwilioSmsEnabled();
+    res.json({
+      smsOtpEnabled: smsEnabled,
+      smsProvider: getConfiguredSmsProvider(),
+      emailOtpEnabled: getConfiguredEmailProvider() !== 'sandbox_outbox',
+      emailProvider: getConfiguredEmailProvider(),
+      defaultChannel: smsEnabled ? 'sms' : 'email',
+    });
+  });
+
   app.post('/api/auth/passenger/register', async (req: Request, res: Response) => {
     try {
-      const { name, email, phone, password, countryCode, requireOtp } = req.body ?? {};
+      const { name, email, phone, password, countryCode, requireOtp, otpChannel } = req.body ?? {};
       const result = await store.registerPassenger({
         name,
         email,
@@ -372,6 +384,7 @@ export function createApp(
         password,
         countryCode,
         requireOtp: Boolean(requireOtp),
+        otpChannel: otpChannel === 'email' || otpChannel === 'sms' ? otpChannel : undefined,
       });
       res.status(201).json(result);
     } catch (err) {
@@ -480,7 +493,7 @@ export function createApp(
 
   app.post('/api/auth/password/forgot', async (req: Request, res: Response) => {
     try {
-      const { identifier, rolePreference, countryCode } = req.body ?? {};
+      const { identifier, rolePreference, countryCode, otpChannel } = req.body ?? {};
       if (!identifier) {
         return res.status(400).json({ error: 'Mobile number or email address is required.' });
       }
@@ -488,6 +501,7 @@ export function createApp(
         identifier: String(identifier),
         rolePreference,
         countryCode: countryCode ? String(countryCode) : undefined,
+        otpChannel: otpChannel === 'email' || otpChannel === 'sms' ? otpChannel : undefined,
       });
       res.json(result);
     } catch (err) {
@@ -529,7 +543,7 @@ export function createApp(
 
   app.post('/api/auth/login', async (req: Request, res: Response) => {
     try {
-      const { identifier, email, password, requireSmsOtp } = req.body ?? {};
+      const { identifier, email, password, requireSmsOtp, requireOtp, otpChannel } = req.body ?? {};
       const loginId = identifier || email;
       if (!loginId || !password) {
         return res.status(400).json({ error: 'Mobile number/email and password are required.' });
@@ -537,7 +551,8 @@ export function createApp(
       const result = await store.loginUnifiedWithOtp(
         String(loginId),
         String(password),
-        Boolean(requireSmsOtp)
+        Boolean(requireSmsOtp || requireOtp),
+        otpChannel === 'email' || otpChannel === 'sms' ? otpChannel : undefined
       );
       res.json(result);
     } catch (err) {
@@ -552,7 +567,7 @@ export function createApp(
 
   app.post('/api/auth/passenger/login', async (req: Request, res: Response) => {
     try {
-      const { identifier, email, password, requireSmsOtp } = req.body ?? {};
+      const { identifier, email, password, requireSmsOtp, requireOtp, otpChannel } = req.body ?? {};
       const loginId = identifier || email;
       if (!loginId || !password) {
         return res.status(400).json({ error: 'Mobile number/email and password are required.' });
@@ -560,7 +575,8 @@ export function createApp(
       const result = await store.loginPassengerWithOtp(
         String(loginId),
         String(password),
-        Boolean(requireSmsOtp)
+        Boolean(requireSmsOtp || requireOtp),
+        otpChannel === 'email' || otpChannel === 'sms' ? otpChannel : undefined
       );
       res.json(result);
     } catch (err) {
@@ -1548,6 +1564,8 @@ export function createApp(
         countryCode,
         requireSmsOtp,
         smsVerificationToken,
+        requireEmailOtp,
+        emailVerificationToken,
         hqCity,
         taxId,
         fleetSize,
@@ -1572,6 +1590,8 @@ export function createApp(
         countryCode,
         requireSmsOtp: Boolean(requireSmsOtp),
         smsVerificationToken,
+        requireEmailOtp: Boolean(requireEmailOtp),
+        emailVerificationToken,
         hqCity,
         taxId,
         fleetSize: fleetSize ? Number(fleetSize) : undefined,
@@ -1588,14 +1608,16 @@ export function createApp(
 
   app.post('/api/operator/login', async (req: Request, res: Response) => {
     try {
-      const { email, identifier, password, requireApproved, requireSmsOtp } = req.body ?? {};
+      const { email, identifier, password, requireApproved, requireSmsOtp, requireOtp, otpChannel } =
+        req.body ?? {};
       const loginId = identifier || email;
       if (!loginId || !password) {
         return res.status(400).json({ error: 'Operator email/code and password are required.' });
       }
       const result = await store.loginOperatorWithOtp(String(loginId), String(password), {
         requireApproved: Boolean(requireApproved),
-        requireSmsOtp: Boolean(requireSmsOtp),
+        requireSmsOtp: Boolean(requireSmsOtp || requireOtp),
+        otpChannel: otpChannel === 'email' || otpChannel === 'sms' ? otpChannel : undefined,
       });
       res.json(result);
     } catch (err) {

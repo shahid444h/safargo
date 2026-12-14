@@ -103,6 +103,7 @@ interface AppContextValue {
     password: string;
     countryCode?: string;
     requireOtp?: boolean;
+    otpChannel?: 'sms' | 'email';
   }) => Promise<{ verificationRequired?: boolean }>;
   loginPassenger: (identifier: string, password: string, rememberMe?: boolean) => Promise<void>;
   loginOperator: (identifier: string, password: string) => Promise<void>;
@@ -110,9 +111,11 @@ interface AppContextValue {
     identifier: string,
     password: string,
     rememberMe?: boolean,
-    requireSmsOtp?: boolean
+    requireSmsOtp?: boolean,
+    otpChannel?: 'sms' | 'email'
   ) => Promise<{
     verificationRequired?: boolean;
+    channel?: 'sms' | 'email';
     role?: 'passenger' | 'operator';
     purpose?: 'login_otp' | 'operator_login_otp';
     target?: string;
@@ -340,6 +343,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       password: string;
       countryCode?: string;
       requireOtp?: boolean;
+      otpChannel?: 'sms' | 'email';
     }) => {
       const res = await safargoApi.registerPassenger(payload);
       if (res.token) {
@@ -387,12 +391,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       identifier: string,
       password: string,
       rememberMe = true,
-      requireSmsOtp = false
+      requireSmsOtp = false,
+      otpChannel: 'sms' | 'email' = 'email'
     ) => {
-      const res = await safargoApi.unifiedLogin(identifier, password, requireSmsOtp);
+      const res = await safargoApi.unifiedLogin(
+        identifier,
+        password,
+        requireSmsOtp,
+        otpChannel
+      );
       if ('verificationRequired' in res && res.verificationRequired) {
         return {
           verificationRequired: true,
+          channel: res.channel,
           role: res.role,
           purpose: res.purpose,
           target: res.target,

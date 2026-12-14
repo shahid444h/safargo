@@ -4726,3 +4726,194 @@ test('Phase 26: Live Trip Start, Trip Completed, Auto-Completion After Arrival &
     server.close();
   }
 });
+
+test('E2E Email-Only OTP Flows (Twilio Disabled): Config, Create Account, Phone/Email Login 2FA, Forgot Password & Operator Signup', async () => {
+  const prevEnable = process.env.ENABLE_TWILIO_SMS_OTP;
+  const prevDisable = process.env.DISABLE_TWILIO_SMS_OTP;
+  process.env.DISABLE_TWILIO_SMS_OTP = 'true';
+  process.env.ENABLE_TWILIO_SMS_OTP = 'false';
+
+  const store = new SafarGoStore();
+  const app = createApp(store);
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}/api`;
+
+  try {
+    // 1. /auth/otp/config confirms SMS OTP is disabled and default is email
+    const cfgRes = await fetch(`${base}/auth/otp/config`);
+    assert.equal(cfgRes.status, 200);
+    const cfg = (await cfgRes.json()) as { smsOtpEnabled: boolean; defaultChannel: string };
+    assert.equal(cfg.smsOtpEnabled, false);
+    assert.equal(cfg.defaultChannel, 'email');
+
+    // 2. Customer Create Account via Email OTP (while still validating phone + 1-phone-1-account)
+    const regRes = await fetch(`${base}/auth/passenger/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Ayesha Khan',
+        phone: '9876543210',
+        email: 'ayesha@test.in',
+        password: 'AyeshaPassword1',
+        countryCode: 'IN',
+        requireOtp: true,
+        otpChannel: 'email',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const regData = (await regRes.json()) as {
+      verificationRequired: boolean;
+      otpChannel: string;
+      otpTarget: string;
+      phone: string;
+    };
+    assert.equal(regData.verificationRequired, true);
+    assert.equal(regData.otpChannel, 'email');
+    assert.equal(regData.otpTarget, 'ayesha@test.in');
+    assert.equal(regData.phone, '+919876543210');
+
+    const regOtp = store.getLastOtpForTest('ayesha@test.in', 'register_mobile');
+    assert.ok(regOtp && /^\d{6}$/.test(regOtp));
+
+    const verReg = await fetch(`${base}/auth/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: 'ayesha@test.in',
+        purpose: 'register_mobile',
+        code: regOtp,
+      }),
+    });
+    assert.equal(verReg.status, 200);
+    const verRegData = (await verReg.json()) as {
+      verified: boolean;
+      channel: string;
+      token: string;
+      passenger: { emailVerified: boolean; mobileVerified: boolean };
+    };
+    assert.equal(verRegData.verified, true);
+    assert.equal(verRegData.channel, 'email');
+    assert.ok(verRegData.token);
+    assert.equal(verRegData.passenger.emailVerified, true);
+
+    // 3. Sign-in with Password + 2FA OTP requested via Email OTP
+    const login2fa = await fetch(`${base}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier: '+919876543210',
+        password: 'AyeshaPassword1',
+        requireSmsOtp: true,
+        otpChannel: 'email',
+      }),
+    });
+    assert.equal(login2fa.status, 200);
+    const login2faData = (await login2fa.json()) as {
+      verificationRequired: boolean;
+      channel: string;
+      target: string;
+    };
+    assert.equal(login2faData.verificationRequired, true);
+    assert.equal(login2faData.channel, 'email');
+    assert.equal(login2faData.target, 'ayesha@test.in');
+
+    // Clear 30s resend cooldown before testing direct passwordless phone->email lookup OTP
+    const activeLoginChallenge = store.otpChallenges.find(
+      (c) => c.target === 'ayesha@test.in' && c.purpose === 'login_otp'
+    );
+    if (activeLoginChallenge) {
+      activeLoginChallenge.resendAvailableAtMs = Date.now() - 1000;
+    }
+
+    // 4. Direct passwordless Login OTP when entering phone number still routes to Email OTP
+    const phoneLookupOtp = await fetch(`${base}/auth/otp/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: '+919876543210',
+        channel: 'email',
+        purpose: 'login_otp',
+        countryCode: 'IN',
+      }),
+    });
+    assert.equal(phoneLookupOtp.status, 200);
+    const phoneLookupData = (await phoneLookupOtp.json()) as {
+      channel: string;
+      target: string;
+    };
+    assert.equal(phoneLookupData.channel, 'email');
+    assert.equal(phoneLookupData.target, 'ayesha@test.in');
+
+    // 5. Forgot Password via phone still sends reset code via Email OTP
+    const forgotRes = await fetch(`${base}/auth/password/forgot`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier: '+919876543210',
+        countryCode: 'IN',
+        otpChannel: 'email',
+      }),
+    });
+    assert.equal(forgotRes.status, 200);
+    const forgotData = (await forgotRes.json()) as { channel: string; target: string };
+    assert.equal(forgotData.channel, 'email');
+    assert.equal(forgotData.target, 'ayesha@test.in');
+
+    // 6. Operator Signup via Email OTP
+    const sendOpEmailOtp = await fetch(`${base}/auth/otp/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: 'fleet@deccan.in',
+        channel: 'email',
+        purpose: 'operator_signup',
+      }),
+    });
+    assert.equal(sendOpEmailOtp.status, 200);
+    const opSignupCode = store.getLastOtpForTest('fleet@deccan.in', 'operator_signup');
+    assert.ok(opSignupCode);
+
+    const verOpEmail = await fetch(`${base}/auth/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: 'fleet@deccan.in',
+        purpose: 'operator_signup',
+        code: opSignupCode,
+      }),
+    });
+    assert.equal(verOpEmail.status, 200);
+    const verOpJson = (await verOpEmail.json()) as {
+      verified: boolean;
+      verificationProofToken: string;
+    };
+    assert.equal(verOpJson.verified, true);
+
+    const regOpRes = await fetch(`${base}/operator/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Deccan Travels',
+        code: 'DECN',
+        fleetType: 'Volvo 9600',
+        contactEmail: 'fleet@deccan.in',
+        loginEmail: 'fleet@deccan.in',
+        password: 'DeccanPassword1!',
+        phone: '9123456780',
+        countryCode: 'IN',
+        requireEmailOtp: true,
+        emailVerificationToken: verOpJson.verificationProofToken,
+        licenseNumber: 'KA-01-9988',
+      }),
+    });
+    assert.equal(regOpRes.status, 201);
+  } finally {
+    server.close();
+    if (prevEnable === undefined) delete process.env.ENABLE_TWILIO_SMS_OTP;
+    else process.env.ENABLE_TWILIO_SMS_OTP = prevEnable;
+    if (prevDisable === undefined) delete process.env.DISABLE_TWILIO_SMS_OTP;
+    else process.env.DISABLE_TWILIO_SMS_OTP = prevDisable;
+  }
+});
