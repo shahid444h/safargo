@@ -20,6 +20,7 @@ import {
   tryClaimWebhookIdempotency,
 } from './db';
 import { logger } from './logger';
+import { createLogicalBackupCheckpoint, listLogicalBackups } from './pgEntities';
 import {
   DEFAULT_SUPPORTED_ADDONS,
   HOLD_DURATION_MS,
@@ -2583,6 +2584,32 @@ export function createApp(
       limit: req.query.limit ? Number(req.query.limit) : 250,
     });
     res.json({ entries });
+  });
+
+  app.get('/api/admin/db-backups', async (req: Request, res: Response) => {
+    if (!requireSession(req, res, 'admin')) return;
+    try {
+      const backups = await listLogicalBackups();
+      res.json({ backups });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  app.post('/api/admin/db-backups/create', async (req: Request, res: Response) => {
+    const session = requireSession(req, res, 'admin');
+    if (!session) return;
+    try {
+      await store.flushPersistence();
+      const created = await createLogicalBackupCheckpoint(
+        `manual_admin:${session.email || 'admin'}`,
+        store.exportSnapshot()
+      );
+      const backups = await listLogicalBackups();
+      res.json({ created, backups });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
   });
 
   app.get('/api/admin/financials/settlements', (req: Request, res: Response) => {

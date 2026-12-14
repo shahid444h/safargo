@@ -155,13 +155,25 @@ async function startServer() {
     });
   }
 
-  try {
-    await store.initPersistence();
-  } catch (err) {
-    logger.error('startup_db_init_failed', { error: (err as Error).message });
-    if (process.env.NODE_ENV === 'production' && isDatabaseConfigured()) {
-      process.exit(1);
+  let dbInitOk = false;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await store.initPersistence();
+      dbInitOk = true;
+      break;
+    } catch (err) {
+      logger.error('startup_db_init_failed', {
+        attempt,
+        error: (err as Error).message,
+      });
+      if (attempt < 3 && isDatabaseConfigured()) {
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
     }
+  }
+  if (!dbInitOk && isDatabaseConfigured()) {
+    logger.error('startup_db_init_aborted_to_protect_data');
+    process.exit(1);
   }
 
   store.startAutoReleaseSweep(5000);

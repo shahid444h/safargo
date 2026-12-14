@@ -24,7 +24,11 @@ import {
   tryRunAsBackgroundLeader,
   upsertSessionInDb,
 } from './db';
-import { loadNormalizedStateFromDb, saveNormalizedStateToDb } from './pgEntities';
+import {
+  createLogicalBackupCheckpoint,
+  loadNormalizedStateFromDb,
+  saveNormalizedStateToDb,
+} from './pgEntities';
 import { logger } from './logger';
 import { REWARD_CATALOG } from './seed';
 import {
@@ -574,6 +578,7 @@ export class SafarGoStore {
     }
 
     this.pgInitialized = true;
+    createLogicalBackupCheckpoint('startup_checkpoint', this.exportSnapshot()).catch(() => {});
     logger.info('store_pg_initialized', {
       syncVersion: this.syncVersion,
       operators: this.operators.length,

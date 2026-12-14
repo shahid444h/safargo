@@ -220,26 +220,151 @@ export async function loadNormalizedStateFromDb(): Promise<{
   );
 }
 
+let lastAutoBackupAtMs = 0;
+let lastBackedUpSignature = '';
+
+export async function createLogicalBackupCheckpoint(
+  reason: string,
+  state: PersistedState
+): Promise<{ id: string; createdAt: string } | null> {
+  if (!isDatabaseConfigured()) return null;
+  const opsCnt = state.operators?.length ?? 0;
+  const paxCnt = state.passengers?.length ?? 0;
+  const agCnt = state.agents?.length ?? 0;
+  const schCnt = state.schedules?.length ?? 0;
+  const bkCnt = state.bookings?.length ?? 0;
+  if (opsCnt + paxCnt + agCnt + schCnt + bkCnt === 0) return null;
+
+  const id = `bak-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const createdAt = new Date().toISOString();
+  await withDbTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO postgres_logical_backups
+         (id, reason, sync_version, operators_count, passengers_count, agents_count, schedules_count, bookings_count, payload, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::timestamptz)`,
+      [
+        id,
+        reason,
+        state.syncVersion ?? 1,
+        opsCnt,
+        paxCnt,
+        agCnt,
+        schCnt,
+        bkCnt,
+        JSON.stringify(state),
+        createdAt,
+      ]
+    );
+    // Keep newest 50 checkpoints inside postgres-volume
+    await client.query(
+      `DELETE FROM postgres_logical_backups
+       WHERE id NOT IN (
+         SELECT id FROM postgres_logical_backups ORDER BY created_at DESC LIMIT 50
+       )`
+    );
+  });
+  lastAutoBackupAtMs = Date.now();
+  lastBackedUpSignature = `${opsCnt}:${paxCnt}:${schCnt}:${bkCnt}`;
+  return { id, createdAt };
+}
+
+export async function listLogicalBackups(): Promise<
+  {
+    id: string;
+    reason: string;
+    syncVersion: number;
+    operatorsCount: number;
+    passengersCount: number;
+    agentsCount: number;
+    schedulesCount: number;
+    bookingsCount: number;
+    createdAt: string;
+  }[]
+> {
+  if (!isDatabaseConfigured()) return [];
+  return withDbRetry(
+    'list_logical_backups',
+    async (pool) => {
+      const res = await pool.query<{
+        id: string;
+        reason: string;
+        sync_version: number;
+        operators_count: number;
+        passengers_count: number;
+        agents_count: number;
+        schedules_count: number;
+        bookings_count: number;
+        created_at: Date;
+      }>(
+        `SELECT id, reason, sync_version, operators_count, passengers_count, agents_count, schedules_count, bookings_count, created_at
+         FROM postgres_logical_backups ORDER BY created_at DESC LIMIT 50`
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        reason: r.reason,
+        syncVersion: r.sync_version,
+        operatorsCount: r.operators_count,
+        passengersCount: r.passengers_count,
+        agentsCount: r.agents_count,
+        schedulesCount: r.schedules_count,
+        bookingsCount: r.bookings_count,
+        createdAt: r.created_at.toISOString(),
+      }));
+    },
+    { idempotent: true, maxAttempts: 3 }
+  );
+}
+
 export async function saveNormalizedStateToDb(
   state: PersistedState,
   options?: { force?: boolean }
 ): Promise<{ saved: boolean }> {
   if (!isDatabaseConfigured()) return { saved: false };
 
-  return withDbTransaction(async (client) => {
-    // Lock singleton settings row to prevent out-of-order / stale writes across replicas
-    const curRes = await client.query<{ sync_version: number }>(
-      `SELECT sync_version FROM platform_settings WHERE id = 'primary' FOR UPDATE`
-    );
-    const currentDbVer = curRes.rows[0]?.sync_version ?? 0;
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const result = await withDbTransaction(async (client) => {
+        // Hard guard: never overwrite populated accounts tables with empty account lists
+        const acctRes = await client.query<{ op_cnt: string; pax_cnt: string; bk_cnt: string }>(
+          `SELECT (SELECT COUNT(*) FROM operators)::text AS op_cnt,
+                  (SELECT COUNT(*) FROM passengers)::text AS pax_cnt,
+                  (SELECT COUNT(*) FROM bookings)::text AS bk_cnt`
+        );
+        const dbOps = Number(acctRes.rows[0]?.op_cnt || 0);
+        const dbPax = Number(acctRes.rows[0]?.pax_cnt || 0);
+        const dbBks = Number(acctRes.rows[0]?.bk_cnt || 0);
+        if (
+          (dbOps > 0 && (state.operators?.length ?? 0) === 0) ||
+          (dbPax > 0 && (state.passengers?.length ?? 0) === 0) ||
+          (dbBks > 0 && (state.bookings?.length ?? 0) === 0)
+        ) {
+          logger.error('pg_destructive_wipe_blocked', {
+            dbOps,
+            dbPax,
+            dbBks,
+            incomingOps: state.operators?.length ?? 0,
+            incomingPax: state.passengers?.length ?? 0,
+            incomingBks: state.bookings?.length ?? 0,
+          });
+          throw new Error(
+            'Blocked destructive write: incoming state cannot erase existing PostgreSQL operators, passengers, or bookings.'
+          );
+        }
 
-    if (!options?.force && currentDbVer > state.syncVersion) {
-      logger.warn('pg_normalized_stale_write_skipped', {
-        dbSyncVersion: currentDbVer,
-        incomingSyncVersion: state.syncVersion,
-      });
-      return { saved: false };
-    }
+        // Lock singleton settings row to prevent out-of-order / stale writes across replicas
+        const curRes = await client.query<{ sync_version: number }>(
+          `SELECT sync_version FROM platform_settings WHERE id = 'primary' FOR UPDATE`
+        );
+        const currentDbVer = curRes.rows[0]?.sync_version ?? 0;
+
+        if (!options?.force && currentDbVer > state.syncVersion) {
+          logger.warn('pg_normalized_stale_write_skipped', {
+            dbSyncVersion: currentDbVer,
+            incomingSyncVersion: state.syncVersion,
+          });
+          return { saved: false };
+        }
 
     await client.query(
       `INSERT INTO platform_settings (id, sync_version, commission_rate, platform_config, booked_seats_map, rewards, updated_at)
@@ -287,7 +412,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(client, 'operators', 'id', (state.operators ?? []).map((x) => x.id));
 
     // Passengers
     for (const pax of state.passengers ?? []) {
@@ -319,7 +443,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(client, 'passengers', 'id', (state.passengers ?? []).map((x) => x.id));
 
     // Agents
     for (const ag of state.agents ?? []) {
@@ -340,7 +463,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(client, 'agents', 'id', (state.agents ?? []).map((x) => x.id));
 
     // Buses
     for (const b of state.buses ?? []) {
@@ -365,7 +487,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(client, 'buses', 'id', (state.buses ?? []).map((x) => x.id));
 
     // Seat Templates
     for (const t of state.seatTemplates ?? []) {
@@ -377,7 +498,6 @@ export async function saveNormalizedStateToDb(
         [t.id, t.operatorId || '', t.name || 'Layout', JSON.stringify(t), isoOrNow(t.createdAt)]
       );
     }
-    await pruneMissing(client, 'seat_templates', 'id', (state.seatTemplates ?? []).map((x) => x.id));
 
     // Approved Routes
     for (const r of state.approvedRoutes ?? []) {
@@ -398,7 +518,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(client, 'approved_routes', 'id', (state.approvedRoutes ?? []).map((x) => x.id));
 
     // Schedules
     for (const s of state.schedules ?? []) {
@@ -437,7 +556,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(client, 'schedules', 'id', (state.schedules ?? []).map((x) => x.id));
 
     // Bookings
     for (const bk of state.bookings ?? []) {
@@ -466,7 +584,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(client, 'bookings', 'id', (state.bookings ?? []).map((x) => x.id));
 
     // Payment Orders
     for (const po of state.paymentOrders ?? []) {
@@ -489,12 +606,6 @@ export async function saveNormalizedStateToDb(
         ]
       );
     }
-    await pruneMissing(
-      client,
-      'payment_orders',
-      'id',
-      (state.paymentOrders ?? []).map((x) => x.orderId || x.id).filter(Boolean)
-    );
 
     // Reviews
     for (const rev of state.reviews ?? []) {
@@ -698,5 +809,31 @@ export async function saveNormalizedStateToDb(
     }
 
     return { saved: true };
-  });
+      });
+
+      if (result.saved) {
+        const sig = `${state.operators?.length ?? 0}:${state.passengers?.length ?? 0}:${
+          state.schedules?.length ?? 0
+        }:${state.bookings?.length ?? 0}`;
+        const sigChanged = sig !== lastBackedUpSignature;
+        if (sigChanged || Date.now() - lastAutoBackupAtMs >= 10 * 60_000) {
+          createLogicalBackupCheckpoint(sigChanged ? 'entity_growth_checkpoint' : 'periodic_checkpoint', state).catch(
+            () => {}
+          );
+        }
+      }
+      return result;
+    } catch (err) {
+      lastErr = err;
+      const msg = ((err as Error)?.message || '').toLowerCase();
+      if (msg.includes('blocked destructive write')) {
+        throw err;
+      }
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 200 * attempt));
+        continue;
+      }
+    }
+  }
+  throw lastErr;
 }

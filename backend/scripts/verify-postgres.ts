@@ -90,6 +90,7 @@ async function main() {
     'payment_orders',
     'payment_webhook_idempotency',
     'platform_settings',
+    'postgres_logical_backups',
     'promos',
     'qr_checkins',
     'refund_payout_locks',
@@ -231,7 +232,18 @@ async function main() {
     const sessAfterDelete = await pool.query('SELECT 1 FROM sessions WHERE token = $1', [testToken]);
     assert.equal(sessAfterDelete.rowCount, 0);
 
-    console.log('7. Atomic QR lock, refund lock, webhook idempotency & PostgreSQL sessions PASSED.');
+    // 8. Verify PostgreSQL trigger blocks accidental bulk DELETE on protected entity tables
+    let deleteBlocked = false;
+    try {
+      await pool.query('DELETE FROM operators');
+    } catch (triggerErr: any) {
+      if (/Protected entity table/i.test(triggerErr?.message || '')) {
+        deleteBlocked = true;
+      }
+    }
+    assert.equal(deleteBlocked, true, 'PostgreSQL trigger must block unprotected DELETE on operators table');
+
+    console.log('7. Atomic QR lock, refund lock, webhook idempotency, sessions & anti-wipe SQL triggers PASSED.');
   } finally {
     await pool.query('DELETE FROM seat_locks WHERE schedule_id = $1', [testSch]).catch(() => {});
     await pool.query('DELETE FROM qr_checkins WHERE ticket_id = $1', [testTicketId]).catch(() => {});
