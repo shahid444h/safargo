@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+data/*.json
+data/*.json.tmp
+data/uploads/
+*.log
+npm-debug.log*
+.DS_Store
