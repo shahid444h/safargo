@@ -21,10 +21,10 @@ import {
   loadActiveSessionsFromDb,
   loadSnapshotFromDb,
   runMigrations,
-  saveSnapshotToDb,
   tryRunAsBackgroundLeader,
   upsertSessionInDb,
 } from './db';
+import { loadNormalizedStateFromDb, saveNormalizedStateToDb } from './pgEntities';
 import { logger } from './logger';
 import { REWARD_CATALOG } from './seed';
 import {
@@ -507,11 +507,12 @@ export class SafarGoStore {
 
   constructor(options?: { enablePersistence?: boolean }) {
     this.persistenceEnabled = options?.enablePersistence ?? false;
-    if (this.persistenceEnabled) {
+    // Direct rigid SQL mode: when PostgreSQL is configured, do not seed/load from JSON files in constructor.
+    if (this.persistenceEnabled && !isDatabaseConfigured()) {
       const saved = loadPersistedState();
       if (saved) {
         this.applySnapshot(saved);
-      } else if (!isDatabaseConfigured()) {
+      } else {
         savePersistedState(this.exportSnapshot());
       }
     }
@@ -520,28 +521,38 @@ export class SafarGoStore {
   public async initPersistence(): Promise<void> {
     if (!this.persistenceEnabled || !isDatabaseConfigured()) return;
     await runMigrations();
-    const remote = await loadSnapshotFromDb<PersistedState>();
-    if (remote && remote.payload) {
-      const remoteHasMoreData =
-        remote.syncVersion > this.syncVersion ||
-        (remote.syncVersion === this.syncVersion &&
-          ((remote.payload.operators?.length || 0) > this.operators.length ||
-            (remote.payload.passengers?.length || 0) > this.passengers.length ||
-            (remote.payload.bookings?.length || 0) > this.bookings.length));
-      if (remoteHasMoreData || remote.syncVersion >= this.syncVersion) {
-        if (remote.syncVersion > this.syncVersion || remoteHasMoreData) {
-          this.applySnapshot(remote.payload);
-        } else {
-          await saveSnapshotToDb(this.syncVersion, this.exportSnapshot());
-        }
-      } else {
-        await saveSnapshotToDb(this.syncVersion, this.exportSnapshot());
-      }
+
+    // 1. Primary source of truth: load directly from normalized PostgreSQL entity tables
+    const norm = await loadNormalizedStateFromDb();
+    if (norm && norm.hasData) {
+      this.applySnapshot(norm.state);
     } else {
-      await saveSnapshotToDb(this.syncVersion, this.exportSnapshot());
+      // 2. One-time upgrade path if migrating from v1 snapshot table (001_init) -> normalized SQL tables (002)
+      const legacySnapshot = await loadSnapshotFromDb<PersistedState>();
+      const localJsonBackup = loadPersistedState();
+      const hasLegacyData =
+        legacySnapshot &&
+        legacySnapshot.payload &&
+        ((legacySnapshot.payload.operators?.length || 0) > 0 ||
+          (legacySnapshot.payload.passengers?.length || 0) > 0 ||
+          (legacySnapshot.payload.bookings?.length || 0) > 0);
+      const hasLocalJson =
+        localJsonBackup &&
+        ((localJsonBackup.operators?.length || 0) > 0 ||
+          (localJsonBackup.passengers?.length || 0) > 0 ||
+          (localJsonBackup.bookings?.length || 0) > 0);
+
+      if (hasLegacyData && legacySnapshot?.payload) {
+        this.applySnapshot(legacySnapshot.payload);
+      } else if (hasLocalJson && localJsonBackup) {
+        this.applySnapshot(localJsonBackup);
+      }
+
+      // Persist initial or migrated normalized entity rows transactionally into PostgreSQL
+      await saveNormalizedStateToDb(this.exportSnapshot(), { force: true });
     }
 
-    // Rehydrate any active sessions from PostgreSQL sessions table that may not be in the JSON snapshot
+    // Rehydrate active sessions from sessions table
     try {
       const dbSessions = await loadActiveSessionsFromDb();
       const existingTokens = new Set(this.sessions.map((s) => s.token));
@@ -566,15 +577,17 @@ export class SafarGoStore {
     logger.info('store_pg_initialized', {
       syncVersion: this.syncVersion,
       operators: this.operators.length,
+      passengers: this.passengers.length,
+      schedules: this.schedules.length,
       bookings: this.bookings.length,
     });
   }
 
   public async syncFromDbIfStale(): Promise<boolean> {
     if (!this.persistenceEnabled || !isDatabaseConfigured()) return false;
-    const remote = await loadSnapshotFromDb<PersistedState>();
-    if (remote && remote.syncVersion > this.syncVersion && remote.payload) {
-      this.applySnapshot(remote.payload);
+    const remote = await loadNormalizedStateFromDb();
+    if (remote && remote.hasData && remote.syncVersion > this.syncVersion) {
+      this.applySnapshot(remote.state);
       return true;
     }
     return false;
@@ -587,13 +600,18 @@ export class SafarGoStore {
   public persist(): void {
     if (!this.persistenceEnabled) return;
     const snap = this.exportSnapshot();
-    savePersistedState(snap);
-    if (isDatabaseConfigured() && this.pgInitialized) {
+    if (!isDatabaseConfigured()) {
+      // Offline dev fallback only when PostgreSQL is not configured
+      savePersistedState(snap);
+      return;
+    }
+    if (this.pgInitialized) {
       const ver = this.syncVersion;
       this.pgPersistChain = this.pgPersistChain
-        .then(() => saveSnapshotToDb(ver, snap))
+        .then(() => saveNormalizedStateToDb(snap))
+        .then(() => {})
         .catch((err) => {
-          logger.error('pg_snapshot_persist_failed', {
+          logger.error('pg_entities_persist_failed', {
             syncVersion: ver,
             error: (err as Error).message,
           });

@@ -21,7 +21,6 @@ import {
   getDbPool,
   isDatabaseConfigured,
   isDatabasePlaceholderPresent,
-  loadSnapshotFromDb,
   releaseDistributedSeatLocks,
   runMigrations,
   tryAcquireDistributedQrCheckin,
@@ -30,6 +29,7 @@ import {
   tryClaimWebhookIdempotency,
   upsertSessionInDb,
 } from '../src/db';
+import { loadNormalizedStateFromDb } from '../src/pgEntities';
 import { SafarGoStore } from '../src/store';
 
 async function main() {
@@ -72,41 +72,65 @@ async function main() {
   );
   const tableNames = tablesRes.rows.map((r) => r.table_name);
   const expectedTables = [
+    'agents',
+    'approved_routes',
+    'audit_logs',
+    'bookings',
+    'buses',
     'distributed_rate_limits',
     'documents_metadata',
     'financial_ledger',
+    'notifications',
+    'operator_alerts',
+    'operator_liabilities',
+    'operator_settlements',
+    'operators',
     'otp_challenges',
+    'passengers',
+    'payment_orders',
     'payment_webhook_idempotency',
+    'platform_settings',
+    'promos',
     'qr_checkins',
     'refund_payout_locks',
+    'reviews',
     'safargo_state_snapshots',
+    'schedules',
     'schema_migrations',
     'seat_locks',
+    'seat_templates',
     'sessions',
+    'smart_locations',
+    'support_tickets',
   ];
   for (const t of expectedTables) {
     assert.ok(tableNames.includes(t), `Missing PostgreSQL table: ${t}`);
   }
   console.log(`4. Verified all ${expectedTables.length} production tables exist in public schema.`);
 
-  // 5. Store initialization & snapshot save/reload across simulated restart
+  // 5. Normalized PostgreSQL tables save/reload across simulated container restart (without JSON files)
   const storeA = new SafarGoStore({ enablePersistence: true });
   await storeA.initPersistence();
   const initialSyncVersion = storeA.syncVersion;
   storeA.persist();
   await storeA.flushPersistence();
-  const loadedSnap = await loadSnapshotFromDb();
-  assert.ok(loadedSnap && loadedSnap.syncVersion >= initialSyncVersion, 'Snapshot should be persisted in PostgreSQL');
+  const loadedNorm = await loadNormalizedStateFromDb();
+  assert.ok(loadedNorm && loadedNorm.syncVersion >= initialSyncVersion, 'Normalized PostgreSQL state should be persisted');
 
   const storeB = new SafarGoStore({ enablePersistence: true });
   await storeB.initPersistence();
   assert.equal(
     storeB.schedules.length,
     storeA.schedules.length,
-    'Restarted / second replica instance should load same schedules from PostgreSQL'
+    'Restarted / second replica instance should load same schedules from normalized PostgreSQL tables'
+  );
+  assert.equal(
+    storeB.operators.length,
+    storeA.operators.length,
+    'Restarted / second replica instance should load same operators from PostgreSQL'
   );
   console.log(
-    `5. Snapshot save & multi-instance / restart state recovery PASSED (syncVersion=${loadedSnap.syncVersion}, schedules=${storeB.schedules.length}).`
+    `5. Direct SQL normalized persistence & restart recovery PASSED (syncVersion=${loadedNorm.syncVersion}, operators=${storeB.operators.length}, passengers=${storeB.passengers.length}, schedules=${storeB.schedules.length}).`
   );
 
   // 6. Distributed lock tests (use isolated verification keys & clean up afterwards)
