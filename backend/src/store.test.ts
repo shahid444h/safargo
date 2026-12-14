@@ -352,3 +352,70 @@ test('Twilio SMS OTP stays disabled when DISABLE_TWILIO_SMS_OTP=true even if Twi
     else process.env.DISABLE_TWILIO_SMS_OTP = prevDisable;
   }
 });
+
+test('dispatchVerificationCode delivers Email OTP via HTTPS relays (Resend / Brevo / Webhook) cleanly', async () => {
+  const prevResend = process.env.RESEND_API_KEY;
+  const prevBrevo = process.env.BREVO_API_KEY;
+  const prevWebhook = process.env.SAFARGO_EMAIL_WEBHOOK_URL;
+  const prevFetch = globalThis.fetch;
+
+  const calls: { url: string; body: string }[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(input), body: String(init?.body || '') });
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 'msg-ok' }),
+    } as Response;
+  }) as typeof fetch;
+
+  try {
+    delete process.env.BREVO_API_KEY;
+    delete process.env.SAFARGO_EMAIL_WEBHOOK_URL;
+    process.env.RESEND_API_KEY = 're_test_123';
+    const p1 = await dispatchVerificationCode({
+      channel: 'email',
+      target: 'user@example.com',
+      purpose: 'register_mobile',
+      code: '112233',
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      writeSandbox: false,
+    });
+    assert.equal(p1, 'resend');
+    assert.equal(calls[0].url, 'https://api.resend.com/emails');
+
+    delete process.env.RESEND_API_KEY;
+    process.env.BREVO_API_KEY = 'xkeysib-test';
+    const p2 = await dispatchVerificationCode({
+      channel: 'email',
+      target: 'user@example.com',
+      purpose: 'login_otp',
+      code: '445566',
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      writeSandbox: false,
+    });
+    assert.equal(p2, 'brevo');
+    assert.equal(calls[1].url, 'https://api.brevo.com/v3/smtp/email');
+
+    delete process.env.BREVO_API_KEY;
+    process.env.SAFARGO_EMAIL_WEBHOOK_URL = 'https://script.google.com/macros/s/test/exec';
+    const p3 = await dispatchVerificationCode({
+      channel: 'email',
+      target: 'user@example.com',
+      purpose: 'reset_password',
+      code: '778899',
+      expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      writeSandbox: false,
+    });
+    assert.equal(p3, 'email_webhook');
+    assert.equal(calls[2].url, 'https://script.google.com/macros/s/test/exec');
+  } finally {
+    globalThis.fetch = prevFetch;
+    if (prevResend === undefined) delete process.env.RESEND_API_KEY;
+    else process.env.RESEND_API_KEY = prevResend;
+    if (prevBrevo === undefined) delete process.env.BREVO_API_KEY;
+    else process.env.BREVO_API_KEY = prevBrevo;
+    if (prevWebhook === undefined) delete process.env.SAFARGO_EMAIL_WEBHOOK_URL;
+    else process.env.SAFARGO_EMAIL_WEBHOOK_URL = prevWebhook;
+  }
+});

@@ -16,7 +16,7 @@ export interface VerificationDispatch {
   subject: string;
   expiresAt: string;
   createdAt: string;
-  provider: 'twilio_verify' | 'twilio' | 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  provider: 'twilio_verify' | 'twilio' | 'resend' | 'brevo' | 'smtp' | 'email_webhook' | 'sandbox_outbox';
   // Stored ONLY in local sandbox file when no live external gateway is configured;
   // never written to stdout logs or returned in HTTP responses.
   code: string;
@@ -109,9 +109,9 @@ async function sendViaSmtpWithFallback(mail: {
       port,
       secure,
       auth: { user: cfg.user, pass: cfg.pass },
-      connectionTimeout: 8000,
-      greetingTimeout: 8000,
-      socketTimeout: 10000,
+      connectionTimeout: 4000,
+      greetingTimeout: 4000,
+      socketTimeout: 5000,
     });
     return transporter.sendMail({
       from: cfg.fromAddr,
@@ -127,25 +127,170 @@ async function sendViaSmtpWithFallback(mail: {
   } catch (err) {
     const code = (err as { code?: string }).code || '';
     const msg = (err as Error).message || '';
+    const isNetworkBlock =
+      code === 'ETIMEDOUT' ||
+      code === 'ECONNREFUSED' ||
+      code === 'ESOCKET' ||
+      /timeout|greeting/i.test(msg);
     // Retry via STARTTLS port 587 if port 465 is blocked/timed out on cloud hosts
-    if (
-      cfg.port === 465 &&
-      (code === 'ETIMEDOUT' || code === 'ECONNREFUSED' || code === 'ESOCKET' || /timeout|greeting/i.test(msg))
-    ) {
-      const info = await attemptSend(587, false);
-      return { info, fromAddr: cfg.fromAddr };
+    if (cfg.port === 465 && isNetworkBlock) {
+      try {
+        const info = await attemptSend(587, false);
+        return { info, fromAddr: cfg.fromAddr };
+      } catch (err587) {
+        const code587 = (err587 as { code?: string }).code || '';
+        const msg587 = (err587 as Error).message || '';
+        if (
+          code587 === 'ETIMEDOUT' ||
+          code587 === 'ECONNREFUSED' ||
+          code587 === 'ESOCKET' ||
+          /timeout|greeting/i.test(msg587)
+        ) {
+          throw new Error(
+            'Email delivery timed out because outbound SMTP ports (465/587) are blocked by the host network. Set RESEND_API_KEY, BREVO_API_KEY, or SAFARGO_EMAIL_WEBHOOK_URL (HTTPS) on the backend.'
+          );
+        }
+        throw err587;
+      }
+    }
+    if (isNetworkBlock) {
+      throw new Error(
+        'Email delivery timed out because outbound SMTP is blocked by the host network. Set RESEND_API_KEY, BREVO_API_KEY, or SAFARGO_EMAIL_WEBHOOK_URL (HTTPS) on the backend.'
+      );
     }
     throw err;
   }
 }
 
-export function getConfiguredEmailProvider(): 'smtp' | 'email_webhook' | 'sandbox_outbox' {
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) {
-    return 'smtp';
+type HttpsEmailProvider = 'resend' | 'brevo' | 'email_webhook';
+
+function hasConfiguredHttpsEmailRelay(): boolean {
+  return Boolean(
+    process.env.RESEND_API_KEY?.trim() ||
+      process.env.BREVO_API_KEY?.trim() ||
+      process.env.SAFARGO_EMAIL_WEBHOOK_URL?.trim()
+  );
+}
+
+async function sendViaHttpsEmailRelay(mail: {
+  to: string;
+  subject: string;
+  text: string;
+  purpose: string;
+  code?: string;
+}): Promise<HttpsEmailProvider | null> {
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  if (resendKey) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const configuredFrom = (
+        process.env.RESEND_FROM ||
+        process.env.SMTP_FROM ||
+        ''
+      ).trim();
+      const fromAddr = configuredFrom.includes('@')
+        ? configuredFrom
+        : 'SafarGo <onboarding@resend.dev>';
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddr,
+          to: [mail.to],
+          subject: mail.subject,
+          text: mail.text,
+        }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(`Resend email failed (${res.status}): ${errBody.message || 'HTTP error'}`);
+      }
+      return 'resend';
+    } finally {
+      clearTimeout(timer);
+    }
   }
-  if (process.env.SAFARGO_EMAIL_WEBHOOK_URL) {
-    return 'email_webhook';
+
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  if (brevoKey) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const senderEmail = (
+        process.env.BREVO_FROM_EMAIL ||
+        process.env.SMTP_USER ||
+        'noreply@safargo.in'
+      )
+        .trim()
+        .replace(/^.*<([^>]+)>.*$/, '$1');
+      const senderName = process.env.BREVO_FROM_NAME?.trim() || 'SafarGo';
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': brevoKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: senderName, email: senderEmail },
+          to: [{ email: mail.to }],
+          subject: mail.subject,
+          textContent: mail.text,
+        }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(`Brevo email failed (${res.status}): ${errBody.message || 'HTTP error'}`);
+      }
+      return 'brevo';
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  const webhookUrl = process.env.SAFARGO_EMAIL_WEBHOOK_URL?.trim();
+  if (webhookUrl && /^https?:\/\//i.test(webhookUrl)) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const res = await fetch(webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          to: mail.to,
+          subject: mail.subject,
+          text: mail.text,
+          purpose: mail.purpose,
+          ...(mail.code ? { code: mail.code } : {}),
+        }),
+        signal: ctrl.signal,
+      });
+      if (res.ok) return 'email_webhook';
+      throw new Error(`Email webhook failed (HTTP ${res.status})`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
+export function getConfiguredEmailProvider():
+  | 'resend'
+  | 'brevo'
+  | 'email_webhook'
+  | 'smtp'
+  | 'sandbox_outbox' {
+  if (process.env.RESEND_API_KEY?.trim()) return 'resend';
+  if (process.env.BREVO_API_KEY?.trim()) return 'brevo';
+  if (process.env.SAFARGO_EMAIL_WEBHOOK_URL?.trim()) return 'email_webhook';
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
   return 'sandbox_outbox';
 }
 
@@ -156,7 +301,7 @@ export async function dispatchVerificationCode(payload: {
   code: string;
   expiresAt: string;
   writeSandbox?: boolean;
-}): Promise<'twilio_verify' | 'twilio' | 'smtp' | 'email_webhook' | 'sandbox_outbox'> {
+}): Promise<'twilio_verify' | 'twilio' | 'resend' | 'brevo' | 'smtp' | 'email_webhook' | 'sandbox_outbox'> {
   const { channel, target, purpose, code, expiresAt, writeSandbox = true } = payload;
 
   const subjectMap: Record<VerificationDispatch['purpose'], string> = {
@@ -255,7 +400,25 @@ export async function dispatchVerificationCode(payload: {
     return 'twilio';
   }
 
-  // 3. Live SMTP Email (Gmail / Resend / Brevo / Zoho / Custom SMTP with fast cloud timeouts + 587 fallback)
+  // 3. HTTPS Email Relays (Resend / Brevo / Webhook over port 443 — cloud-safe, never blocked by Railway)
+  if (channel === 'email' && hasConfiguredHttpsEmailRelay()) {
+    const msgRef = Math.random().toString(36).slice(2, 6).toUpperCase();
+    const relayProvider = await sendViaHttpsEmailRelay({
+      to: target,
+      subject: `${subject} (#${msgRef})`,
+      text: `Hello,\n\nYour SafarGo verification code is ${code}.\nPlease enter this 6-digit code in the SafarGo app (valid for 5 minutes).\n\nReference: #${msgRef}`,
+      purpose,
+      code,
+    });
+    if (relayProvider) {
+      console.info(
+        `[SafarGo ${relayProvider.toUpperCase()}] delivered ref=#${msgRef} to=${maskTarget(target, 'email')}`
+      );
+      return relayProvider;
+    }
+  }
+
+  // 4. Live SMTP Email (local / dedicated hosts allowing TCP 465/587)
   if (channel === 'email' && process.env.SMTP_USER && process.env.SMTP_PASS) {
     const msgRef = Math.random().toString(36).slice(2, 6).toUpperCase();
     // Unique subject ref prevents Gmail from grouping/hiding new OTPs inside older filtered threads
@@ -272,20 +435,6 @@ export async function dispatchVerificationCode(payload: {
         `[SafarGo SMTP] delivered ref=#${msgRef} to=${maskTarget(target, 'email')} from=${sent.fromAddr} resp="${sent.info.response}"`
       );
       return 'smtp';
-    }
-  }
-
-  // 4. Optional custom Email webhook (e.g. Resend / SendGrid HTTP relay)
-  if (channel === 'email' && process.env.SAFARGO_EMAIL_WEBHOOK_URL) {
-    try {
-      const res = await fetch(process.env.SAFARGO_EMAIL_WEBHOOK_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: target, subject, code, purpose, text: messageText }),
-      });
-      if (res.ok) return 'email_webhook';
-    } catch {
-      // Fall through
     }
   }
 
@@ -383,7 +532,7 @@ async function deliverTransactionalEmail(input: {
   writeSandbox?: boolean;
 }): Promise<{
   sent: boolean;
-  provider: 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  provider: 'resend' | 'brevo' | 'email_webhook' | 'smtp' | 'sandbox_outbox';
   subject: string;
   message: string;
 }> {
@@ -392,6 +541,18 @@ async function deliverTransactionalEmail(input: {
 
   if (!cleanTo || !cleanTo.includes('@')) {
     return { sent: false, provider: 'sandbox_outbox', subject, message };
+  }
+
+  if (hasConfiguredHttpsEmailRelay()) {
+    const relayProvider = await sendViaHttpsEmailRelay({
+      to: cleanTo,
+      subject,
+      text: message,
+      purpose,
+    });
+    if (relayProvider) {
+      return { sent: true, provider: relayProvider, subject, message };
+    }
   }
 
   if (process.env.SMTP_USER && process.env.SMTP_PASS) {
@@ -405,19 +566,6 @@ async function deliverTransactionalEmail(input: {
         throw new Error(`SMTP rejected ${purpose} email: ${sent.info.rejected.join(', ')}`);
       }
       return { sent: true, provider: 'smtp', subject, message };
-    }
-  }
-
-  if (process.env.SAFARGO_EMAIL_WEBHOOK_URL) {
-    try {
-      const res = await fetch(process.env.SAFARGO_EMAIL_WEBHOOK_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ to: cleanTo, subject, text: message, purpose }),
-      });
-      if (res.ok) return { sent: true, provider: 'email_webhook', subject, message };
-    } catch {
-      // fall through
     }
   }
 
@@ -467,7 +615,7 @@ export async function sendOnboardingConfirmationEmail(payload: {
   writeSandbox?: boolean;
 }): Promise<{
   sent: boolean;
-  provider: 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  provider: 'resend' | 'brevo' | 'smtp' | 'email_webhook' | 'sandbox_outbox';
   subject: string;
   message: string;
 }> {
@@ -509,7 +657,7 @@ export async function sendOperatorReviewEscalationEmail(payload: {
   writeSandbox?: boolean;
 }): Promise<{
   sent: boolean;
-  provider: 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  provider: 'resend' | 'brevo' | 'smtp' | 'email_webhook' | 'sandbox_outbox';
   subject: string;
   message: string;
 }> {

@@ -701,7 +701,7 @@ export interface OtpChallengeRecord {
   windowStartAtMs: number;
   resendAvailableAtMs: number;
   expiresAtMs: number;
-  provider?: 'twilio_verify' | 'twilio' | 'smtp' | 'email_webhook' | 'sandbox_outbox';
+  provider?: 'twilio_verify' | 'twilio' | 'resend' | 'brevo' | 'smtp' | 'email_webhook' | 'sandbox_outbox';
   verifiedAt?: string;
   resetToken?: string;
   resetTokenExpiresAtMs?: number;

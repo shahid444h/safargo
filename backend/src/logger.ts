@@ -15,6 +15,8 @@ const REDACT_KEYS = new Set([
   'database_url',
   'twilio_auth_token',
   'smtp_pass',
+  'resend_api_key',
+  'brevo_api_key',
   's3_secret_access_key',
 ]);
 
