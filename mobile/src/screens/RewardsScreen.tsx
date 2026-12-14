@@ -41,11 +41,15 @@ export const RewardsScreen: React.FC = () => {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.body}>
-      <Text style={styles.title}>{t.loyaltyTitle}</Text>
+      <View style={styles.headerBanner}>
+        <Text style={styles.title}>{t.loyaltyTitle}</Text>
+        <Text style={styles.headerSub}>Earn points on every journey &amp; unlock instant vouchers</Text>
+      </View>
 
       {!authRole && (
         <View
           style={{
+            marginHorizontal: 16,
             backgroundColor: '#F0FDFA',
             borderWidth: 1,
             borderColor: '#CCFBF1',
@@ -168,12 +172,25 @@ export const RewardsScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  body: { padding: 16, paddingBottom: 32 },
-  title: { fontSize: 22, fontWeight: '800', color: COLORS.text, marginBottom: 14 },
+  body: { paddingBottom: 32, gap: 0 },
+  headerBanner: {
+    backgroundColor: '#06101E',
+    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingBottom: 24,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+    marginBottom: 14,
+  },
+  title: { fontSize: 23, fontWeight: '900', color: '#FFFFFF' },
+  headerSub: { fontSize: 12, color: '#5EEAD4', fontWeight: '600', marginTop: 3 },
   tierCard: {
-    backgroundColor: COLORS.navy,
+    backgroundColor: '#0F172A',
+    marginHorizontal: 16,
     borderRadius: 22,
     padding: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(94,234,212,0.28)',
     ...SHADOW,
   },
   tierTop: {
@@ -200,21 +217,25 @@ const styles = StyleSheet.create({
   progressText: { fontSize: 11, color: '#CCFBF1', marginTop: 8 },
   section: {
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '800',
     color: COLORS.text,
     marginTop: 20,
     marginBottom: 10,
+    marginHorizontal: 16,
   },
   promoCard: {
     backgroundColor: COLORS.card,
-    borderRadius: 14,
-    padding: 14,
+    marginHorizontal: 16,
+    borderRadius: 16,
+    padding: 15,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     marginBottom: 10,
     borderWidth: 1,
     borderColor: COLORS.border,
+    borderLeftWidth: 4,
+    borderLeftColor: '#0D9488',
   },
   promoTitle: { fontSize: 14, fontWeight: '700', color: COLORS.text },
   promoDesc: { fontSize: 12, color: COLORS.textMuted, marginTop: 2 },
@@ -227,6 +248,7 @@ const styles = StyleSheet.create({
   codeText: { fontSize: 12, fontWeight: '800', color: '#92400E' },
   rewardCard: {
     backgroundColor: COLORS.card,
+    marginHorizontal: 16,
     borderRadius: 16,
     padding: 14,
     flexDirection: 'row',
@@ -248,6 +270,7 @@ const styles = StyleSheet.create({
   claimText: { color: '#FFFFFF', fontWeight: '700', fontSize: 12 },
   historyRow: {
     backgroundColor: COLORS.card,
+    marginHorizontal: 16,
     borderRadius: 12,
     padding: 12,
     flexDirection: 'row',

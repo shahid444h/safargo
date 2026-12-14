@@ -42,7 +42,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
   initialScheduleId,
   operatorOnly = false,
 }) => {
-  const { bookings, loggedInOperator, operatorBuses, apiBaseUrl, refreshSync } = useApp();
+  const { bookings, loggedInOperator, operatorBuses, apiBaseUrl, refreshSync, registerBackHandler } = useApp();
 
   const mode = operatorOnly ? 'operator' : 'passenger';
   const [fleet, setFleet] = useState<LiveBusTelemetry[]>([]);
@@ -139,6 +139,24 @@ export const LiveTrackScreen: React.FC<Props> = ({
     progress: string;
     emailNotice?: string;
   } | null>(null);
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (scannerModalOpen) {
+        setScannerModalOpen(false);
+        return true;
+      }
+      if (earlyModalTrip) {
+        setEarlyModalTrip(null);
+        return true;
+      }
+      if (operatorOnly && selectedTripId) {
+        setSelectedTripId(null);
+        return true;
+      }
+      return false;
+    });
+  }, [registerBackHandler, scannerModalOpen, earlyModalTrip, operatorOnly, selectedTripId]);
 
   useEffect(() => {
     if (initialScheduleId) setSelectedId(initialScheduleId);

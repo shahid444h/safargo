@@ -64,6 +64,7 @@ export const SearchScreen: React.FC = () => {
     setPendingBookingFlow,
     explorePreset,
     setActiveSearchContext,
+    registerBackHandler,
     logout,
   } = useApp();
 
@@ -160,6 +161,71 @@ export const SearchScreen: React.FC = () => {
   const [checkoutHold, setCheckoutHold] = useState<SeatHold | null>(null);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
+
+  // Android Hardware Back Navigation Stack for Search & Booking Modals
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (confirmedBooking !== null) {
+        setConfirmedBooking(null);
+        return true;
+      }
+      if (langVisible) {
+        setLangVisible(false);
+        return true;
+      }
+      if (notifVisible) {
+        setNotifVisible(false);
+        return true;
+      }
+      if (routeInfoItem !== null) {
+        setRouteInfoItem(null);
+        return true;
+      }
+      if (calendarFor !== null) {
+        setCalendarFor(null);
+        return true;
+      }
+      if (checkoutVisible) {
+        setCheckoutVisible(false);
+        return true;
+      }
+      if (seatModalStep !== null) {
+        setSeatModalStep(null);
+        return true;
+      }
+      if (returnListVisible) {
+        setReturnListVisible(false);
+        return true;
+      }
+      if (filterVisible) {
+        setFilterVisible(false);
+        return true;
+      }
+      if (cityPickerFor !== null) {
+        setCityPickerFor(null);
+        setCitySearch('');
+        return true;
+      }
+      if (resultsScreenVisible) {
+        setResultsScreenVisible(false);
+        return true;
+      }
+      return false;
+    });
+  }, [
+    registerBackHandler,
+    confirmedBooking,
+    langVisible,
+    notifVisible,
+    routeInfoItem,
+    calendarFor,
+    checkoutVisible,
+    seatModalStep,
+    returnListVisible,
+    filterVisible,
+    cityPickerFor,
+    resultsScreenVisible,
+  ]);
 
   const fetchBuses = useCallback(async () => {
     setLoading(true);
@@ -717,7 +783,7 @@ export const SearchScreen: React.FC = () => {
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.swapBtn} onPress={swapCities}>
-              <Ionicons name="swap-vertical" size={20} color={COLORS.primary} />
+              <Ionicons name="swap-vertical" size={19} color="#FFFFFF" />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1319,7 +1385,15 @@ export const SearchScreen: React.FC = () => {
       )}
 
       {/* City Picker Modal (Live Autocomplete) */}
-      <Modal visible={cityPickerFor !== null} transparent animationType="fade">
+      <Modal
+        visible={cityPickerFor !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => {
+          setCityPickerFor(null);
+          setCitySearch('');
+        }}
+      >
         <View style={styles.modalOverlay}>
           <View style={[styles.modalCard, { maxHeight: '75%' }]}>
             <View style={styles.modalHeader}>
@@ -1845,7 +1919,12 @@ export const SearchScreen: React.FC = () => {
       </Modal>
 
       {/* Return Bus Picker Modal (Round-Trip) */}
-      <Modal visible={returnListVisible} transparent animationType="slide">
+      <Modal
+        visible={returnListVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setReturnListVisible(false)}
+      >
         <View style={styles.modalOverlayBottom}>
           <View style={styles.filterSheet}>
             <View style={styles.modalHeader}>
@@ -1947,7 +2026,12 @@ export const SearchScreen: React.FC = () => {
       />
 
       {/* Route Stops & Cancellation Policy Info Modal */}
-      <Modal visible={routeInfoItem !== null} transparent animationType="slide">
+      <Modal
+        visible={routeInfoItem !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setRouteInfoItem(null)}
+      >
         <View style={styles.modalOverlayBottom}>
           <View style={styles.filterSheet}>
             <View style={styles.modalHeader}>
@@ -2046,26 +2130,28 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   scroll: { paddingBottom: 30 },
   hero: {
-    backgroundColor: COLORS.navy,
+    backgroundColor: '#06101E',
     paddingTop: 18,
     paddingHorizontal: 18,
-    paddingBottom: 26,
-    borderBottomLeftRadius: 28,
-    borderBottomRightRadius: 28,
+    paddingBottom: 34,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
   },
   heroTop: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-  brand: { fontSize: 26, fontWeight: '800', color: '#FFFFFF' },
-  tagline: { fontSize: 13, color: '#CCFBF1', marginTop: 2 },
+  brand: { fontSize: 27, fontWeight: '900', color: '#FFFFFF', letterSpacing: -0.4 },
+  tagline: { fontSize: 12.5, color: '#5EEAD4', marginTop: 2, fontWeight: '600' },
   heroActions: { flexDirection: 'row', gap: 10 },
   iconPill: {
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2082,9 +2168,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   badgeText: { fontSize: 10, fontWeight: '800', color: '#FFFFFF' },
-  syncRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 10 },
+  syncRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 12 },
   syncDot: { width: 8, height: 8, borderRadius: 4 },
-  syncText: { fontSize: 11, color: '#CCFBF1', fontWeight: '600' },
+  syncText: { fontSize: 11.5, color: '#CBD5E1', fontWeight: '600' },
   errorBanner: {
     marginHorizontal: 16,
     marginTop: 12,
@@ -2099,47 +2185,57 @@ const styles = StyleSheet.create({
   errorText: { flex: 1, fontSize: 12, color: '#991B1B' },
   retryLink: { fontSize: 12, fontWeight: '800', color: COLORS.danger },
   searchCard: {
-    backgroundColor: COLORS.card,
+    backgroundColor: '#FFFFFF',
     marginHorizontal: 16,
-    marginTop: -12,
-    borderRadius: 20,
-    padding: 16,
-    ...SHADOW,
+    marginTop: -20,
+    borderRadius: 24,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    shadowColor: '#06101E',
+    shadowOpacity: 0.14,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
   },
   tripToggle: {
     flexDirection: 'row',
-    backgroundColor: COLORS.bg,
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 12,
-  },
-  tripBtn: { flex: 1, paddingVertical: 8, borderRadius: 9, alignItems: 'center' },
-  tripBtnActive: { backgroundColor: COLORS.card, ...SHADOW },
-  tripBtnText: { fontSize: 13, fontWeight: '600', color: COLORS.textMuted },
-  tripBtnTextActive: { color: COLORS.primary, fontWeight: '700' },
-  routeBox: {
-    backgroundColor: COLORS.bg,
+    backgroundColor: '#F1F5F9',
     borderRadius: 14,
-    padding: 12,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    padding: 4,
+    marginBottom: 14,
   },
-  cityField: { paddingVertical: 4 },
-  fieldLabel: { fontSize: 11, color: COLORS.textMuted, textTransform: 'uppercase' },
-  cityValue: { fontSize: 17, fontWeight: '700', color: COLORS.text, marginTop: 2 },
+  tripBtn: { flex: 1, paddingVertical: 9, borderRadius: 11, alignItems: 'center' },
+  tripBtnActive: { backgroundColor: '#06101E', ...SHADOW },
+  tripBtnText: { fontSize: 13, fontWeight: '600', color: COLORS.textMuted },
+  tripBtnTextActive: { color: '#FFFFFF', fontWeight: '800' },
+  routeBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 14,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+  },
+  cityField: { paddingVertical: 5 },
+  fieldLabel: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.5, color: COLORS.primaryDark, textTransform: 'uppercase' },
+  cityValue: { fontSize: 17.5, fontWeight: '800', color: '#0F172A', marginTop: 2 },
   swapBtn: {
     position: 'absolute',
     right: 12,
-    top: '38%',
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: COLORS.card,
+    top: '36%',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: '#0D9488',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.border,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    shadowColor: '#0D9488',
+    shadowOpacity: 0.25,
+    shadowRadius: 6,
+    elevation: 4,
   },
   subLabel: { fontSize: 12, fontWeight: '700', color: COLORS.textMuted, marginBottom: 6 },
   dateRow: { flexDirection: 'row', marginBottom: 8 },

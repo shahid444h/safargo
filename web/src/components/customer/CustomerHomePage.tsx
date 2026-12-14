@@ -112,11 +112,12 @@ export const CustomerHomePage: React.FC = () => {
       {/* Hero & City-Level Bus Search Card */}
       <section
         style={{
-          background: 'linear-gradient(135deg, #070D19 0%, #0F2942 52%, #0F766E 100%)',
-          borderRadius: 24,
-          padding: 'clamp(22px, 4vw, 44px) clamp(16px, 3vw, 36px)',
+          background: 'radial-gradient(circle at 85% 15%, rgba(20, 184, 166, 0.28), transparent 45%), linear-gradient(135deg, #040B16 0%, #09263D 52%, #0B4F4A 100%)',
+          borderRadius: 26,
+          padding: 'clamp(24px, 4.2vw, 48px) clamp(18px, 3.2vw, 40px)',
           color: '#FFFFFF',
-          boxShadow: '0 20px 50px rgba(7,13,25,0.22)',
+          border: '1px solid rgba(94, 234, 212, 0.16)',
+          boxShadow: '0 24px 60px rgba(4, 11, 22, 0.28)',
           overflow: 'hidden',
         }}
       >
@@ -406,7 +407,8 @@ export const CustomerHomePage: React.FC = () => {
                 textAlign: 'left',
                 cursor: 'pointer',
                 border: '1px solid var(--border)',
-                transition: 'transform 0.15s',
+                borderLeft: '4px solid #0F766E',
+                transition: 'transform 0.15s, box-shadow 0.15s',
               }}
               onClick={() => {
                 updateDraft({ searchFrom: r.from, searchTo: r.to, searchDate: date });

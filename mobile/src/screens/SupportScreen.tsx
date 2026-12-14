@@ -67,7 +67,10 @@ export const SupportScreen: React.FC = () => {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.body}>
-      <Text style={styles.title}>{t.supportTitle}</Text>
+      <View style={styles.headerBanner}>
+        <Text style={styles.title}>{t.supportTitle}</Text>
+        <Text style={styles.headerSub}>24/7 Passenger Care, Help Desk &amp; Verified Operator Ratings</Text>
+      </View>
 
       {/* Language & Profile Card */}
       <View style={styles.card}>
@@ -166,7 +169,7 @@ export const SupportScreen: React.FC = () => {
 
       {/* Operator Ratings & Reviews */}
       <Text style={styles.sectionHeader}>{t.reviewsTitle}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 16 }} style={{ marginBottom: 12 }}>
         {operators.map((op) => (
           <View key={op.id} style={styles.opRatingCard}>
             <Text style={styles.opName}>{op.name}</Text>
@@ -204,10 +207,20 @@ export const SupportScreen: React.FC = () => {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
-  body: { padding: 16, paddingBottom: 34, gap: 12 },
-  title: { fontSize: 22, fontWeight: '800', color: COLORS.text },
+  body: { paddingBottom: 34, gap: 12 },
+  headerBanner: {
+    backgroundColor: '#06101E',
+    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingBottom: 22,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
+  },
+  title: { fontSize: 23, fontWeight: '900', color: '#FFFFFF' },
+  headerSub: { fontSize: 12, color: '#5EEAD4', fontWeight: '600', marginTop: 3 },
   card: {
     backgroundColor: COLORS.card,
+    marginHorizontal: 16,
     borderRadius: 16,
     padding: 14,
     ...SHADOW,
@@ -230,7 +243,7 @@ const styles = StyleSheet.create({
   },
   langBtnText: { fontSize: 12, fontWeight: '700', color: COLORS.primaryDark },
   sectionTitle: { fontSize: 15, fontWeight: '700', color: COLORS.text, marginBottom: 10 },
-  sectionHeader: { fontSize: 16, fontWeight: '700', color: COLORS.text, marginTop: 8 },
+  sectionHeader: { fontSize: 16, fontWeight: '800', color: COLORS.text, marginTop: 8, marginHorizontal: 16 },
   catRow: { flexDirection: 'row', gap: 8, marginBottom: 10 },
   catChip: {
     paddingHorizontal: 10,

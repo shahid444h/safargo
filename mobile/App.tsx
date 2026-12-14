@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
-import React from 'react';
-import { StyleSheet, Text, TouchableOpacity, View, Modal } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { BackHandler, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppErrorBoundary } from './src/components/AppErrorBoundary';
 import { AppProvider, useApp } from './src/context/AppContext';
@@ -31,7 +31,59 @@ const MainShell: React.FC = () => {
     logout,
     accountSuspendedMessage,
     clearSuspendedMessage,
+    handleScreenBack,
   } = useApp();
+
+  const [exitToastVisible, setExitToastVisible] = useState(false);
+  const lastBackPressRef = useRef(0);
+
+  useEffect(() => {
+    if (!exitToastVisible) return;
+    const tmr = setTimeout(() => setExitToastVisible(false), 2100);
+    return () => clearTimeout(tmr);
+  }, [exitToastVisible]);
+
+  // Hierarchical Android hardware back button handling (never unexpectedly exit)
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (accountSuspendedMessage) {
+        clearSuspendedMessage();
+        return true;
+      }
+      if (authPromptVisible) {
+        closeAuthPrompt();
+        return true;
+      }
+      if (handleScreenBack()) {
+        return true;
+      }
+      if (authRole === 'passenger' || guestBrowsing) {
+        if (activeTab !== 'explore') {
+          setActiveTab('explore');
+          return true;
+        }
+        const now = Date.now();
+        if (now - lastBackPressRef.current < 2000) {
+          return false; // second intentional press exits cleanly
+        }
+        lastBackPressRef.current = now;
+        setExitToastVisible(true);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [
+    accountSuspendedMessage,
+    clearSuspendedMessage,
+    authPromptVisible,
+    closeAuthPrompt,
+    handleScreenBack,
+    authRole,
+    guestBrowsing,
+    activeTab,
+    setActiveTab,
+  ]);
 
   if (accountSuspendedMessage) {
     return (
@@ -123,35 +175,45 @@ const MainShell: React.FC = () => {
         {activeTab === 'support' && <SupportScreen />}
       </View>
 
-      <View style={styles.tabBar}>
-        {tabs.map((tab) => {
-          const active = activeTab === tab.key;
-          return (
-            <TouchableOpacity
-              key={tab.key}
-              style={styles.tabItem}
-              onPress={() => setActiveTab(tab.key)}
-            >
-              <Ionicons
-                name={
-                  active
-                    ? tab.icon
-                    : (`${tab.icon}-outline` as keyof typeof Ionicons.glyphMap)
-                }
-                size={21}
-                color={active ? COLORS.primary : COLORS.textMuted}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  active && { color: COLORS.primary, fontWeight: '700' },
-                ]}
+      <View style={styles.tabBarWrap}>
+        {exitToastVisible && (
+          <View style={styles.exitToast}>
+            <Ionicons name="information-circle-outline" size={16} color="#5EEAD4" />
+            <Text style={styles.exitToastText}>Press Back again to exit SafarGo</Text>
+          </View>
+        )}
+        <View style={styles.tabBar}>
+          {tabs.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <TouchableOpacity
+                key={tab.key}
+                style={[styles.tabItem, active && styles.tabItemActive]}
+                onPress={() => setActiveTab(tab.key)}
               >
-                {tab.label}
-              </Text>
-            </TouchableOpacity>
-          );
-        })}
+                <View style={[styles.tabIconWrap, active && styles.tabIconWrapActive]}>
+                  <Ionicons
+                    name={
+                      active
+                        ? tab.icon
+                        : (`${tab.icon}-outline` as keyof typeof Ionicons.glyphMap)
+                    }
+                    size={20}
+                    color={active ? COLORS.primary : COLORS.textMuted}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    active && { color: COLORS.primaryDark, fontWeight: '800' },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
       </View>
 
       <Modal
@@ -185,7 +247,7 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.primary },
+  safe: { flex: 1, backgroundColor: '#06101E' },
   content: { flex: 1, backgroundColor: COLORS.bg },
   opTopBar: {
     flexDirection: 'row',
@@ -193,32 +255,78 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: COLORS.primary,
+    backgroundColor: '#06101E',
   },
   opTopTitle: { color: '#FFFFFF', fontSize: 16, fontWeight: '800' },
-  opTopSub: { color: '#CCFBF1', fontSize: 11.5 },
+  opTopSub: { color: '#5EEAD4', fontSize: 11.5, fontWeight: '600' },
   signOutPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+    backgroundColor: 'rgba(255,255,255,0.16)',
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 16,
   },
   signOutText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  tabBarWrap: {
+    backgroundColor: COLORS.bg,
+    paddingHorizontal: 10,
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: COLORS.card,
-    borderTopWidth: 1,
-    borderTopColor: COLORS.border,
-    paddingVertical: 8,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    shadowColor: '#06101E',
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: -2 },
+    elevation: 6,
   },
   tabItem: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
+    paddingVertical: 4,
+    borderRadius: 16,
+  },
+  tabItemActive: {
+    backgroundColor: '#F0FDFA',
+  },
+  tabIconWrap: {
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+    borderRadius: 12,
+  },
+  tabIconWrapActive: {
+    backgroundColor: '#CCFBF1',
   },
   tabLabel: { fontSize: 10.5, color: COLORS.textMuted, fontWeight: '600' },
+  exitToast: {
+    alignSelf: 'center',
+    marginBottom: 8,
+    backgroundColor: '#06101E',
+    borderRadius: 99,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    elevation: 6,
+  },
+  exitToastText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
 });

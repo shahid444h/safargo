@@ -40,6 +40,7 @@ export const BookingsScreen: React.FC = () => {
     cancellationPolicy,
     reviewBookingTarget,
     clearReviewBookingTarget,
+    registerBackHandler,
   } = useApp();
   const [tab, setTab] = useState<'upcoming' | 'completed' | 'cancelled'>('upcoming');
   const [qrBooking, setQrBooking] = useState<Booking | null>(null);
@@ -77,6 +78,32 @@ export const BookingsScreen: React.FC = () => {
     refundAmount: number;
     alternatives: Schedule[];
   } | null>(null);
+
+  useEffect(() => {
+    return registerBackHandler(() => {
+      if (qrBooking !== null) {
+        setQrBooking(null);
+        return true;
+      }
+      if (postCancelAlternatives !== null) {
+        setPostCancelAlternatives(null);
+        return true;
+      }
+      if (cancelTarget !== null) {
+        setCancelTarget(null);
+        return true;
+      }
+      if (viewedReviewInfo !== null) {
+        setViewedReviewInfo(null);
+        return true;
+      }
+      if (reviewTarget !== null) {
+        setReviewTarget(null);
+        return true;
+      }
+      return false;
+    });
+  }, [registerBackHandler, qrBooking, postCancelAlternatives, cancelTarget, viewedReviewInfo, reviewTarget]);
 
   useEffect(() => {
     safargoApi
@@ -536,7 +563,12 @@ export const BookingsScreen: React.FC = () => {
         onClose={() => setQrBooking(null)}
       />
 
-      <Modal visible={reviewTarget !== null} transparent animationType="fade">
+      <Modal
+        visible={reviewTarget !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReviewTarget(null)}
+      >
         <View style={styles.overlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
@@ -596,7 +628,12 @@ export const BookingsScreen: React.FC = () => {
       </Modal>
 
       {/* Already Submitted Review Viewer Modal */}
-      <Modal visible={viewedReviewInfo !== null} transparent animationType="fade">
+      <Modal
+        visible={viewedReviewInfo !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setViewedReviewInfo(null)}
+      >
         <View style={styles.overlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>Your Submitted Review</Text>
@@ -649,7 +686,12 @@ export const BookingsScreen: React.FC = () => {
       </Modal>
 
       {/* Customer Cancellation Reason + 24h Fee + Alternatives Modal */}
-      <Modal visible={cancelTarget !== null} transparent animationType="slide">
+      <Modal
+        visible={cancelTarget !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setCancelTarget(null)}
+      >
         <View style={styles.overlay}>
           <View style={[styles.modalCard, { maxHeight: '88%' }]}>
             <Text style={styles.modalTitle}>
@@ -791,7 +833,12 @@ export const BookingsScreen: React.FC = () => {
       </Modal>
 
       {/* Post-Cancellation Alternative Trips Suggestion Modal */}
-      <Modal visible={postCancelAlternatives !== null} transparent animationType="fade">
+      <Modal
+        visible={postCancelAlternatives !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPostCancelAlternatives(null)}
+      >
         <View style={styles.overlay}>
           <View style={[styles.modalCard, { maxHeight: '85%' }]}>
             <Text style={styles.modalTitle}>
@@ -874,25 +921,25 @@ export const BookingsScreen: React.FC = () => {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: COLORS.bg },
   header: {
-    backgroundColor: COLORS.card,
+    backgroundColor: '#06101E',
     paddingTop: 18,
     paddingHorizontal: 16,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.border,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 24,
+    borderBottomRightRadius: 24,
   },
-  title: { fontSize: 22, fontWeight: '800', color: COLORS.text, marginBottom: 12 },
-  tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  title: { fontSize: 23, fontWeight: '900', color: '#FFFFFF', marginBottom: 12 },
+  tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, backgroundColor: 'rgba(255,255,255,0.08)', padding: 4, borderRadius: 14 },
   tabBtn: {
     flex: 1,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 10,
-    backgroundColor: COLORS.bg,
+    backgroundColor: 'transparent',
     alignItems: 'center',
   },
-  tabBtnActive: { backgroundColor: COLORS.primary },
-  tabText: { fontSize: 13, fontWeight: '600', color: COLORS.textMuted },
-  tabTextActive: { color: '#FFFFFF', fontWeight: '700' },
+  tabBtnActive: { backgroundColor: '#0D9488' },
+  tabText: { fontSize: 13, fontWeight: '600', color: '#CBD5E1' },
+  tabTextActive: { color: '#FFFFFF', fontWeight: '800' },
   body: { padding: 16, gap: 12 },
   emptyCard: {
     backgroundColor: COLORS.card,
@@ -905,6 +952,10 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.card,
     borderRadius: 18,
     padding: 16,
+    borderLeftWidth: 4,
+    borderLeftColor: '#0D9488',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     ...SHADOW,
   },
   topRow: {

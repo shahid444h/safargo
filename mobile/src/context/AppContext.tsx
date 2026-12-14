@@ -101,6 +101,8 @@ interface AppContextValue {
   openAuthPrompt: (mode?: 'welcome' | 'login' | 'register' | 'email_verify') => void;
   enterGuestExplore: () => void;
   closeAuthPrompt: () => void;
+  registerBackHandler: (fn: () => boolean) => () => void;
+  handleScreenBack: () => boolean;
   pendingBookingFlow: PendingBookingFlow | null;
   setPendingBookingFlow: (flow: PendingBookingFlow | null) => void;
   completeAuthSession: (payload: {
@@ -234,6 +236,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [pendingBookingFlow, setPendingBookingFlow] =
     useState<PendingBookingFlow | null>(null);
   const pendingIntentRef = useRef<SafarGoNotificationPayload | null>(null);
+  const backHandlersRef = useRef<Array<() => boolean>>([]);
+
+  const registerBackHandler = useCallback((fn: () => boolean) => {
+    backHandlersRef.current.push(fn);
+    return () => {
+      backHandlersRef.current = backHandlersRef.current.filter((item) => item !== fn);
+    };
+  }, []);
+
+  const handleScreenBack = useCallback(() => {
+    for (let i = backHandlersRef.current.length - 1; i >= 0; i -= 1) {
+      try {
+        if (backHandlersRef.current[i]?.()) return true;
+      } catch {
+        // ignore handler error
+      }
+    }
+    return false;
+  }, []);
 
   const openAuthPrompt = useCallback(
     (mode: 'welcome' | 'login' | 'register' | 'email_verify' = 'login') => {
@@ -826,6 +847,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       openAuthPrompt,
       enterGuestExplore,
       closeAuthPrompt,
+      registerBackHandler,
+      handleScreenBack,
       pendingBookingFlow,
       setPendingBookingFlow,
       completeAuthSession,
@@ -883,6 +906,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       openAuthPrompt,
       enterGuestExplore,
       closeAuthPrompt,
+      registerBackHandler,
+      handleScreenBack,
       pendingBookingFlow,
       completeAuthSession,
       updateLoyaltyProfile,
