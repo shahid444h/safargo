@@ -94,6 +94,8 @@ export const SearchScreen: React.FC = () => {
   const [corridorPickups, setCorridorPickups] = useState<string[]>([]);
   const [corridorDrops, setCorridorDrops] = useState<string[]>([]);
 
+  const searchSessionSeqRef = useRef(0);
+  const resultsViewedAtRef = useRef<number | undefined>(undefined);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [returnSchedules, setReturnSchedules] = useState<Schedule[]>([]);
   const [loading, setLoading] = useState(false);
@@ -182,6 +184,8 @@ export const SearchScreen: React.FC = () => {
         sort,
       });
       setSchedules(res.schedules);
+      searchSessionSeqRef.current += 1;
+      resultsViewedAtRef.current = Date.now();
     } catch (e: any) {
       setSearchError(e?.message || 'Unable to load buses. Please retry.');
     } finally {
@@ -224,9 +228,11 @@ export const SearchScreen: React.FC = () => {
       origin,
       destination,
       date,
-      inProgress: Boolean(destination.trim()) && !confirmedBooking,
+      searchId: `mob-srch-${origin.trim().toLowerCase()}-${destination.trim().toLowerCase()}-${date}-${searchSessionSeqRef.current}`,
+      resultsViewedAtMs: resultsScreenVisible && schedules.length > 0 ? resultsViewedAtRef.current : undefined,
+      inProgress: resultsScreenVisible && schedules.length > 0 && Boolean(destination.trim()) && !confirmedBooking,
     });
-  }, [origin, destination, date, confirmedBooking, setActiveSearchContext]);
+  }, [origin, destination, date, resultsScreenVisible, schedules.length, confirmedBooking, setActiveSearchContext]);
 
   useEffect(() => {
     let active = true;
@@ -1339,6 +1345,7 @@ export const SearchScreen: React.FC = () => {
                 value={citySearch}
                 onChangeText={setCitySearch}
                 placeholder="Type any city, district, or village..."
+                placeholderTextColor="#64748B"
                 autoFocus
               />
               {citySearchLoading ? (
@@ -1500,6 +1507,7 @@ export const SearchScreen: React.FC = () => {
               <TextInput
                 style={styles.filterTextInput}
                 placeholder="Type boarding terminal or area..."
+                placeholderTextColor="#64748B"
                 value={pickupPoint}
                 onChangeText={setPickupPoint}
               />
@@ -1531,6 +1539,7 @@ export const SearchScreen: React.FC = () => {
               <TextInput
                 style={styles.filterTextInput}
                 placeholder="Type drop-off terminal or area..."
+                placeholderTextColor="#64748B"
                 value={dropPoint}
                 onChangeText={setDropPoint}
               />

@@ -38,8 +38,17 @@ export interface LiveBusTelemetry {
   departureTime?: string;
   arrivalTime?: string;
   durationMinutes?: number;
+  lifecycleState?: 'draft' | 'published' | 'upcoming' | 'scheduled' | 'boarding' | 'in_progress' | 'completed' | 'cancelled' | 'expired';
+  actualStartedAt?: string;
+  actualCompletedAt?: string;
+  earlyDeparture?: boolean;
+  earlyDepartureMinutes?: number;
+  earlyDepartureReason?: string;
+  driverName?: string;
+  driverPhone?: string;
   waypoints: GeoPoint[];
   updatedAtMs: number;
+  lastRealGpsAtMs?: number;
 }
 
 export const CORRIDOR_GEOMETRIES: CorridorGeometry[] = [

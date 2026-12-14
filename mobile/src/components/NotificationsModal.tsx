@@ -18,7 +18,37 @@ interface Props {
 }
 
 export const NotificationsModal: React.FC<Props> = ({ visible, onClose }) => {
-  const { notifications, markAllNotificationsRead, openExploreWithRoute, t } = useApp();
+  const {
+    notifications,
+    markAllNotificationsRead,
+    markNotificationRead,
+    openExploreWithRoute,
+    openLiveTracking,
+    openReviewForBooking,
+    t,
+  } = useApp();
+
+  const handlePress = (n: (typeof notifications)[number]) => {
+    markNotificationRead(n.id);
+    if (n.type === 'trip_live' && n.metadata?.scheduleId) {
+      onClose();
+      openLiveTracking(n.metadata.scheduleId);
+      return;
+    }
+    if (n.type === 'trip_completed' && n.metadata?.bookingId) {
+      onClose();
+      openReviewForBooking(n.metadata.bookingId);
+      return;
+    }
+    if (n.metadata?.destination) {
+      onClose();
+      openExploreWithRoute(
+        n.metadata.origin,
+        n.metadata.destination,
+        n.metadata.date
+      );
+    }
+  };
 
   return (
     <Modal visible={visible} animationType="slide" transparent>
@@ -40,34 +70,49 @@ export const NotificationsModal: React.FC<Props> = ({ visible, onClose }) => {
             {notifications.length === 0 ? (
               <Text style={styles.empty}>No notifications yet.</Text>
             ) : (
-              notifications.map((n) => (
-                <TouchableOpacity
-                  key={n.id}
-                  activeOpacity={n.metadata?.destination ? 0.7 : 1}
-                  onPress={() => {
-                    if (n.metadata?.destination) {
-                      onClose();
-                      openExploreWithRoute(
-                        n.metadata.origin,
-                        n.metadata.destination,
-                        n.metadata.date
-                      );
-                    }
-                  }}
-                  style={[styles.card, !n.read && styles.cardUnread]}
-                >
-                  <View style={styles.rowTop}>
-                    <Text style={styles.itemTitle}>{n.title}</Text>
-                    <Text style={styles.itemTime}>{formatTime(n.createdAt)}</Text>
-                  </View>
-                  <Text style={styles.itemBody}>{n.body}</Text>
-                  {n.metadata?.destination && (
-                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: COLORS.primary, marginTop: 6 }}>
-                      View Matching Buses →
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              ))
+              notifications.map((n) => {
+                const isActionable = Boolean(
+                  (n.type === 'trip_live' && n.metadata?.scheduleId) ||
+                    (n.type === 'trip_completed' && n.metadata?.bookingId) ||
+                    n.metadata?.destination
+                );
+                const actionLabel =
+                  n.type === 'trip_live' && n.metadata?.scheduleId
+                    ? 'Track Live Bus →'
+                    : n.type === 'trip_completed' && n.metadata?.bookingId
+                    ? n.metadata?.reviewed
+                      ? 'View Submitted Review →'
+                      : 'Rate & Review Trip →'
+                    : n.metadata?.destination
+                    ? 'View Best Matching Bus →'
+                    : null;
+                return (
+                  <TouchableOpacity
+                    key={n.id}
+                    activeOpacity={isActionable ? 0.7 : 1}
+                    onPress={() => handlePress(n)}
+                    style={[styles.card, !n.read && styles.cardUnread]}
+                  >
+                    <View style={styles.rowTop}>
+                      <Text style={styles.itemTitle}>{n.title}</Text>
+                      <Text style={styles.itemTime}>{formatTime(n.createdAt)}</Text>
+                    </View>
+                    <Text style={styles.itemBody}>{n.body}</Text>
+                    {actionLabel && (
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '800',
+                          color: n.type === 'trip_live' ? '#DC2626' : COLORS.primary,
+                          marginTop: 6,
+                        }}
+                      >
+                        {actionLabel}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                );
+              })
             )}
           </ScrollView>
         </View>

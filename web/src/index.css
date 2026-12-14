@@ -747,6 +747,22 @@ textarea {
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 
+input:where(:not([type='checkbox']):not([type='radio']):not([type='range']))::placeholder,
+select::placeholder,
+textarea::placeholder {
+  color: #64748b;
+  opacity: 1;
+}
+
+input:where(:not([type='checkbox']):not([type='radio']):not([type='range'])):disabled,
+select:disabled,
+textarea:disabled {
+  background: #e2e8f0;
+  color: #334155;
+  opacity: 1;
+  cursor: not-allowed;
+}
+
 input[type='checkbox'],
 input[type='radio'] {
   width: 16px;
@@ -2611,6 +2627,21 @@ textarea:focus {
   background: #0b1324;
   color: #f1f5f9;
   border-color: #334155;
+}
+
+.safargo-customer-dark input:not([type='checkbox']):not([type='radio']):not([type='range'])::placeholder,
+.safargo-customer-dark select::placeholder,
+.safargo-customer-dark textarea::placeholder {
+  color: #94a3b8;
+  opacity: 1;
+}
+
+.safargo-customer-dark input:disabled,
+.safargo-customer-dark select:disabled,
+.safargo-customer-dark textarea:disabled {
+  background: #1e293b;
+  color: #cbd5e1;
+  opacity: 1;
 }
 
 .safargo-customer-dark .promo-offer-card {

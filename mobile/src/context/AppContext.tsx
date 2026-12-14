@@ -62,21 +62,30 @@ interface AppContextValue {
   syncVersion: number;
   backendConnected: boolean;
   backendError: string | null;
+  accountSuspendedMessage: string | null;
+  clearSuspendedMessage: () => void;
   apiBaseUrl: string;
   refreshSync: () => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  markNotificationRead: (notificationId: string) => Promise<void>;
   activeTab: 'explore' | 'track' | 'trips' | 'rewards' | 'support';
   setActiveTab: (tab: 'explore' | 'track' | 'trips' | 'rewards' | 'support') => void;
   trackedScheduleId: string | null;
   openLiveTracking: (scheduleId: string) => void;
+  reviewBookingTarget: { bookingId: string; ts: number } | null;
+  openReviewForBooking: (bookingId: string) => void;
+  clearReviewBookingTarget: () => void;
   explorePreset: { origin?: string; destination?: string; date?: string; schedule?: Schedule; ts: number } | null;
   openExploreWithRoute: (origin?: string, destination?: string, date?: string, schedule?: Schedule) => void;
   setActiveSearchContext: (ctx: {
     origin?: string;
     destination?: string;
     date?: string;
+    searchId?: string;
+    resultsViewedAtMs?: number;
     inProgress: boolean;
   }) => void;
+  markSearchBooked: (searchId?: string, origin?: string, destination?: string, date?: string) => void;
   loggedInOperator: Operator | null;
   operatorBuses: LiveBusTelemetry[];
   guestBrowsing: boolean;
@@ -178,10 +187,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [syncVersion, setSyncVersion] = useState(0);
   const [backendConnected, setBackendConnected] = useState(false);
   const [backendError, setBackendError] = useState<string | null>(null);
+  const [accountSuspendedMessage, setAccountSuspendedMessage] = useState<string | null>(null);
+  const clearSuspendedMessage = useCallback(() => setAccountSuspendedMessage(null), []);
   const [activeTab, setActiveTab] = useState<
     'explore' | 'track' | 'trips' | 'rewards' | 'support'
   >('explore');
   const [trackedScheduleId, setTrackedScheduleId] = useState<string | null>(null);
+  const [reviewBookingTarget, setReviewBookingTarget] = useState<{
+    bookingId: string;
+    ts: number;
+  } | null>(null);
   const [explorePreset, setExplorePreset] = useState<{
     origin?: string;
     destination?: string;
@@ -195,8 +210,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     origin?: string;
     destination?: string;
     date?: string;
+    searchId?: string;
+    resultsViewedAtMs?: number;
     inProgress: boolean;
   }>({ inProgress: false });
+  const sentSearchKeysRef = useRef<Set<string>>(new Set());
+  const bookedSearchKeysRef = useRef<Set<string>>(new Set());
   const lastAbandonedPushAtRef = useRef(0);
   const [loggedInOperator, setLoggedInOperator] = useState<Operator | null>(null);
   const [operatorBuses, setOperatorBuses] = useState<LiveBusTelemetry[]>([]);
@@ -279,6 +298,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     setActiveTab('track');
   }, []);
 
+  const openReviewForBooking = useCallback((bookingId: string) => {
+    setReviewBookingTarget({ bookingId, ts: Date.now() });
+    setActiveTab('trips');
+  }, []);
+
+  const clearReviewBookingTarget = useCallback(() => {
+    setReviewBookingTarget(null);
+  }, []);
+
   const openExploreWithRoute = useCallback(
     (origin?: string, destination?: string, date?: string, schedule?: Schedule) => {
       setExplorePreset({ origin, destination, date, schedule, ts: Date.now() });
@@ -288,8 +316,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   );
 
   const setActiveSearchContext = useCallback(
-    (ctx: { origin?: string; destination?: string; date?: string; inProgress: boolean }) => {
+    (ctx: {
+      origin?: string;
+      destination?: string;
+      date?: string;
+      searchId?: string;
+      resultsViewedAtMs?: number;
+      inProgress: boolean;
+    }) => {
       activeSearchRef.current = ctx;
+    },
+    []
+  );
+
+  const markSearchBooked = useCallback(
+    (searchId?: string, origin?: string, destination?: string, date?: string) => {
+      if (searchId) bookedSearchKeysRef.current.add(`sid:${searchId}`);
+      const rk = `route:${String(origin || '').trim().toLowerCase()}|${String(destination || '').trim().toLowerCase()}|${String(date || '').trim()}`;
+      if (destination) bookedSearchKeysRef.current.add(rk);
+      activeSearchRef.current = { inProgress: false };
     },
     []
   );
@@ -330,8 +375,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
     } catch (err) {
+      const apiErr = err as Error & { status?: number; code?: string };
+      if (
+        apiErr.code === 'ACCOUNT_SUSPENDED' ||
+        (apiErr.status === 403 && /suspend/i.test(apiErr.message || ''))
+      ) {
+        setBackendConnected(true);
+        setBackendError(null);
+        setAccountSuspendedMessage(
+          apiErr.message ||
+            'Account Suspended. Your account has been suspended. Please contact the administrator for assistance.'
+        );
+        setApiAuthToken(null);
+        setAuthToken(null);
+        setAuthRole(null);
+        setLoyalty(null);
+        setBookings([]);
+        setNotifications([]);
+        setUnreadCount(0);
+        setLoggedInOperator(null);
+        AsyncStorage.removeItem(AUTH_STORAGE_KEY).catch(() => {});
+        return;
+      }
       setBackendConnected(false);
-      setBackendError((err as Error).message || 'Cannot reach SafarGo API');
+      setBackendError(apiErr.message || 'Cannot reach SafarGo API');
     }
   }, [sessionId, authRole, authToken]);
 
@@ -471,6 +538,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, []);
 
+  const markNotificationRead = useCallback(async (notificationId: string) => {
+    try {
+      await safargoApi.markNotificationRead(notificationId);
+      setNotifications((prev) => {
+        const next = prev.map((n) => (n.id === notificationId ? { ...n, read: true } : n));
+        setUnreadCount(next.filter((n) => !n.read).length);
+        return next;
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
   useEffect(() => {
     // Hydrate remembered customer/operator session cleanly on app start
     (async () => {
@@ -497,7 +577,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             rememberMe: true,
           });
         }
-      } catch {
+      } catch (err) {
+        const apiErr = err as Error & { status?: number; code?: string };
+        if (
+          apiErr.code === 'ACCOUNT_SUSPENDED' ||
+          (apiErr.status === 403 && /suspend/i.test(apiErr.message || ''))
+        ) {
+          setAccountSuspendedMessage(
+            apiErr.message ||
+              'Account Suspended. Your account has been suspended. Please contact the administrator for assistance.'
+          );
+        }
         setApiAuthToken(null);
         try {
           await AsyncStorage.removeItem(AUTH_STORAGE_KEY);
@@ -518,35 +608,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [refreshSync]);
 
   // Abandoned-search background push notification (when user exits/backgrounds mid-search)
+  // Deduped strictly per search session / route+date; never sends if user already booked or just started browsing
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'background' || nextState === 'inactive') {
         const search = activeSearchRef.current;
+        if (!search.inProgress || !search.destination) return;
+        const viewedDuration = search.resultsViewedAtMs
+          ? Date.now() - search.resultsViewedAtMs
+          : 0;
+        if (viewedDuration < 5000) return;
+
+        const sidKey = search.searchId ? `sid:${search.searchId}` : '';
+        const routeKey = `route:${String(search.origin || '').trim().toLowerCase()}|${String(
+          search.destination || ''
+        )
+          .trim()
+          .toLowerCase()}|${String(search.date || '').trim()}`;
+
         if (
-          search.inProgress &&
-          search.destination &&
-          Date.now() - lastAbandonedPushAtRef.current > 15_000
+          (sidKey && (bookedSearchKeysRef.current.has(sidKey) || sentSearchKeysRef.current.has(sidKey))) ||
+          bookedSearchKeysRef.current.has(routeKey) ||
+          sentSearchKeysRef.current.has(routeKey)
         ) {
-          lastAbandonedPushAtRef.current = Date.now();
-          safargoApi
-            .recordAbandonedSearch({
-              origin: search.origin,
-              destination: search.destination,
-              date: search.date,
-            })
-            .then((res) => {
-              if (res.title && res.body) {
-                triggerLocalPush(res.title, res.body, 3);
-              }
-            })
-            .catch(() => {
-              triggerLocalPush(
-                `Buses to ${search.destination} waiting for you`,
-                'Return to SafarGo to finish selecting your seat before fares increase.',
-                3
-              );
-            });
+          return;
         }
+        if (Date.now() - lastAbandonedPushAtRef.current < 15_000) return;
+
+        lastAbandonedPushAtRef.current = Date.now();
+        safargoApi
+          .recordAbandonedSearch({
+            origin: search.origin,
+            destination: search.destination,
+            date: search.date,
+            searchId: search.searchId,
+          })
+          .then((res) => {
+            if (sidKey) sentSearchKeysRef.current.add(sidKey);
+            sentSearchKeysRef.current.add(routeKey);
+            if (res.notification && res.title && res.body) {
+              triggerLocalPush(res.title, res.body, 3);
+            }
+          })
+          .catch(() => {
+            // Never emit fake local recommendation notifications on backend error
+          });
       }
     });
     return () => sub.remove();
@@ -584,16 +690,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       syncVersion,
       backendConnected,
       backendError,
+      accountSuspendedMessage,
+      clearSuspendedMessage,
       apiBaseUrl: getApiBaseUrl(),
       refreshSync,
       markAllNotificationsRead,
+      markNotificationRead,
       activeTab,
       setActiveTab,
       trackedScheduleId,
       openLiveTracking,
+      reviewBookingTarget,
+      openReviewForBooking,
+      clearReviewBookingTarget,
       explorePreset,
       openExploreWithRoute,
       setActiveSearchContext,
+      markSearchBooked,
       loggedInOperator,
       operatorBuses,
       guestBrowsing,
@@ -636,14 +749,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       syncVersion,
       backendConnected,
       backendError,
+      accountSuspendedMessage,
+      clearSuspendedMessage,
       refreshSync,
       markAllNotificationsRead,
+      markNotificationRead,
       activeTab,
       trackedScheduleId,
       openLiveTracking,
+      reviewBookingTarget,
+      openReviewForBooking,
+      clearReviewBookingTarget,
       explorePreset,
       openExploreWithRoute,
       setActiveSearchContext,
+      markSearchBooked,
       loggedInOperator,
       operatorBuses,
       guestBrowsing,

@@ -1440,19 +1440,50 @@ test('E2E Operations Suite: Per-Seat QR Codes, Customer & Operator 24h Cancellat
       10
     );
 
-    // 7. Push Notifications: Abandoned Search + Admin Anniversary/Event Broadcast
-    const abandRes = await fetch(`${base}/notifications/abandoned-search`, {
+    // 7. Push Notifications: Abandoned Search Dedup & Single-Best-Bus Recommendation + Admin Broadcast
+    // Faisal already booked Riyadh -> Makkah, so abandoned search on that booked route is skipped
+    const skipBookedAband = await fetch(`${base}/notifications/abandoned-search`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pax.token}` },
-      body: JSON.stringify({ origin: 'Riyadh', destination: 'Makkah' }),
+      body: JSON.stringify({ origin: 'Riyadh', destination: 'Makkah', searchId: 'srch-booked-1' }),
+    });
+    assert.equal(skipBookedAband.status, 200);
+    assert.equal(((await skipBookedAband.json()) as { notification: unknown }).notification, null);
+
+    // Register fresh traveler who has NOT booked Riyadh -> Makkah yet
+    const pax2Reg = await fetch(`${base}/auth/passenger/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Nadia Al-Qahtani',
+        email: 'nadia.qa@safargo.in',
+        phone: '+919876500299',
+        password: 'Password1!',
+      }),
+    });
+    assert.equal(pax2Reg.status, 201);
+    const pax2 = (await pax2Reg.json()) as { token: string; passenger: { id: string } };
+    const abandRes = await fetch(`${base}/notifications/abandoned-search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pax2.token}` },
+      body: JSON.stringify({ origin: 'Riyadh', destination: 'Makkah', searchId: 'srch-nadia-1' }),
     });
     assert.equal(abandRes.status, 200);
     const abandData = (await abandRes.json()) as {
       matchingTrips: unknown[];
       notification: { type: string };
     };
-    assert.ok(abandData.matchingTrips.length >= 1);
+    assert.equal(abandData.matchingTrips.length, 1);
     assert.equal(abandData.notification.type, 'abandoned_search');
+
+    // Repeating same searchId or route must NOT send duplicate recommendation notifications
+    const abandDupRes = await fetch(`${base}/notifications/abandoned-search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pax2.token}` },
+      body: JSON.stringify({ origin: 'Riyadh', destination: 'Makkah', searchId: 'srch-nadia-1' }),
+    });
+    assert.equal(abandDupRes.status, 200);
+    assert.equal(((await abandDupRes.json()) as { notification: unknown }).notification, null);
 
     const bcastRes = await fetch(`${base}/admin/notifications/broadcast`, {
       method: 'POST',
@@ -1464,17 +1495,24 @@ test('E2E Operations Suite: Per-Seat QR Codes, Customer & Operator 24h Cancellat
       }),
     });
     assert.equal(bcastRes.status, 201);
-    assert.equal(((await bcastRes.json()) as { sentCount: number }).sentCount, 1);
+    assert.ok(((await bcastRes.json()) as { sentCount: number }).sentCount >= 1);
 
     const syncRes = await fetch(`${base}/sync`, {
-      headers: { Authorization: `Bearer ${pax.token}` },
+      headers: { Authorization: `Bearer ${pax2.token}` },
     });
     const syncData = (await syncRes.json()) as {
       notifications: { type: string }[];
     };
-    assert.ok(syncData.notifications.some((n) => n.type === 'trip_cancelled'));
     assert.ok(syncData.notifications.some((n) => n.type === 'abandoned_search'));
     assert.ok(syncData.notifications.some((n) => n.type === 'anniversary'));
+
+    const pax1Sync = await fetch(`${base}/sync`, {
+      headers: { Authorization: `Bearer ${pax.token}` },
+    });
+    const pax1SyncData = (await pax1Sync.json()) as {
+      notifications: { type: string }[];
+    };
+    assert.ok(pax1SyncData.notifications.some((n) => n.type === 'trip_cancelled'));
   } finally {
     server.close();
   }
@@ -2030,7 +2068,25 @@ test('Phase 16 Enterprise QA Matrix (Groups A-E): Round-Trip Multi-Operator, Tri
     assert.equal(batchJson.results[0].ok, false); // Duplicate rejected!
     assert.equal(batchJson.results[1].ok, true); // Seat 1B boarded!
 
-    // Review guard: first review succeeds, duplicate for same bookingId rejected
+    // Review guard: rejected before trip COMPLETED, succeeds once COMPLETED, duplicate rejected
+    const rEarly = await fetch(`${base}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pax.token}` },
+      body: JSON.stringify({
+        operatorId: opA.operator.id,
+        bookingId: bk.id,
+        passengerName: 'Vikram Nair',
+        rating: 5,
+      }),
+    });
+    assert.equal(rEarly.status, 400);
+
+    const markComp = await fetch(`${base}/operator/schedules/${schOut.id}/complete`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${opA.token}` },
+    });
+    assert.equal(markComp.status, 200);
+
     const r1 = await fetch(`${base}/reviews`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pax.token}` },
@@ -4617,18 +4673,58 @@ test('Phase 26: Live Trip Start, Trip Completed, Auto-Completion After Arrival &
     });
     const bk = ((await bkRes.json()) as { booking: { id: string } }).booking;
 
-    // 2. Operator clicks Start Live Trip -> updates schedule & sends live notification
+    // 2. Operator clicks Start Live Trip BEFORE departure without reason -> 400; with reason -> 200
+    const liveNoReason = await fetch(`${base}/operator/schedules/${schId}/start-live`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opTok}` },
+      body: JSON.stringify({}),
+    });
+    assert.equal(liveNoReason.status, 400);
+
     const liveRes = await fetch(`${base}/operator/schedules/${schId}/start-live`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${opTok}` },
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opTok}` },
+      body: JSON.stringify({ earlyDepartureReason: 'All passengers boarded ahead of schedule' }),
     });
     assert.equal(liveRes.status, 200);
     const liveJson = (await liveRes.json()) as {
-      schedule: { status: string; tripStatus: string; lifecycleState: string };
+      schedule: {
+        status: string;
+        tripStatus: string;
+        lifecycleState: string;
+        earlyDeparture?: boolean;
+        earlyDepartureReason?: string;
+      };
     };
     assert.equal(liveJson.schedule.status, 'departed');
     assert.equal(liveJson.schedule.tripStatus, 'in_progress');
     assert.equal(liveJson.schedule.lifecycleState, 'in_progress');
+    assert.equal(liveJson.schedule.earlyDeparture, true);
+    assert.equal(
+      liveJson.schedule.earlyDepartureReason,
+      'All passengers boarded ahead of schedule'
+    );
+
+    // Live Trips Monitoring endpoints (Operator & Admin) show the active LIVE trip with early reason
+    const opLiveMon = (await (
+      await fetch(`${base}/operator/live-trips`, {
+        headers: { Authorization: `Bearer ${opTok}` },
+      })
+    ).json()) as { liveTrips: { tripId: string; earlyDeparture: boolean }[] };
+    assert.ok(opLiveMon.liveTrips.some((t) => t.tripId === schId && t.earlyDeparture));
+
+    const admLiveMon = (await (
+      await fetch(`${base}/admin/live-trips`, {
+        headers: { Authorization: `Bearer ${adminTok}` },
+      })
+    ).json()) as { liveTrips: { tripId: string; earlyDepartureReason: string }[] };
+    assert.ok(
+      admLiveMon.liveTrips.some(
+        (t) =>
+          t.tripId === schId &&
+          t.earlyDepartureReason === 'All passengers boarded ahead of schedule'
+      )
+    );
 
     // 3. Operator clicks Trip Completed -> marks schedule & booking COMPLETED everywhere
     const compRes = await fetch(`${base}/operator/schedules/${schId}/complete`, {
@@ -4643,6 +4739,21 @@ test('Phase 26: Live Trip Start, Trip Completed, Auto-Completion After Arrival &
     assert.equal(compJson.schedule.status, 'completed');
     assert.equal(compJson.schedule.lifecycleState, 'completed');
     assert.equal(compJson.updatedBookings, 1);
+
+    // Completed trip cannot be edited & disappears from Live Trips monitor
+    const editCompletedRes = await fetch(`${base}/operator/schedules/${schId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opTok}` },
+      body: JSON.stringify({ price: 999 }),
+    });
+    assert.equal(editCompletedRes.status, 400);
+
+    const admLiveAfter = (await (
+      await fetch(`${base}/admin/live-trips`, {
+        headers: { Authorization: `Bearer ${adminTok}` },
+      })
+    ).json()) as { liveTrips: { tripId: string }[] };
+    assert.ok(!admLiveAfter.liveTrips.some((t) => t.tripId === schId));
 
     const paxBkRes = await fetch(`${base}/bookings`, {
       headers: { Authorization: `Bearer ${paxTok}` },

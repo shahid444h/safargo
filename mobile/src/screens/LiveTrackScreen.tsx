@@ -82,6 +82,8 @@ export const LiveTrackScreen: React.FC<Props> = ({
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, string>>({});
   const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
   const [lifecycleBusyId, setLifecycleBusyId] = useState<string | null>(null);
+  const [earlyModalTrip, setEarlyModalTrip] = useState<Schedule | null>(null);
+  const [earlyReasonText, setEarlyReasonText] = useState('');
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [tripManifest, setTripManifest] = useState<
     Awaited<ReturnType<typeof safargoApi.getOperatorManifest>> | null
@@ -465,8 +467,9 @@ export const LiveTrackScreen: React.FC<Props> = ({
     }
   };
 
-  const startOperatorGps = async () => {
-    if (!selectedBus) return;
+  const startOperatorGps = async (targetScheduleId?: string) => {
+    const activeScheduleId = targetScheduleId || selectedBus?.scheduleId;
+    if (!activeScheduleId) return;
     const { status } = await Location.requestForegroundPermissionsAsync();
     if (status !== 'granted') {
       Alert.alert(
@@ -489,7 +492,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
       const current = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.BestForNavigation,
       });
-      await sendGpsFix(selectedBus.scheduleId, current.coords);
+      await sendGpsFix(activeScheduleId, current.coords);
 
       gpsSubRef.current?.remove();
       gpsSubRef.current = await Location.watchPositionAsync(
@@ -499,13 +502,51 @@ export const LiveTrackScreen: React.FC<Props> = ({
           distanceInterval: 0,
         },
         (loc) => {
-          sendGpsFix(selectedBus.scheduleId, loc.coords);
+          sendGpsFix(activeScheduleId, loc.coords);
         }
       );
     } catch (err) {
       setBroadcasting(false);
       Alert.alert('GPS Error', (err as Error).message);
     }
+  };
+
+  const executeStartLiveTrip = async (trip: Schedule, reason?: string) => {
+    setLifecycleBusyId(trip.id);
+    try {
+      await safargoApi.startOperatorTrip(
+        trip.id,
+        reason ? { earlyDepartureReason: reason } : undefined
+      );
+      setSelectedId(trip.id);
+      setEarlyModalTrip(null);
+      setEarlyReasonText('');
+      await Promise.all([
+        loadFleet(),
+        refreshSync(),
+        selectedTripId === trip.id ? loadTripManifest(trip.id) : Promise.resolve(),
+      ]);
+      // Automatically begin broadcasting real hardware GPS when operator starts Live Trip
+      startOperatorGps(trip.id).catch(() => {});
+      Alert.alert(
+        'Live Trip Started',
+        `${trip.busNumber} is now LIVE across customer & admin portals.`
+      );
+    } catch (e) {
+      Alert.alert('Could Not Start Trip', (e as Error).message);
+    } finally {
+      setLifecycleBusyId(null);
+    }
+  };
+
+  const handleRequestStartLive = (trip: Schedule) => {
+    const depMs = new Date(trip.departureTime).getTime();
+    if (Number.isFinite(depMs) && Date.now() < depMs) {
+      setEarlyReasonText('');
+      setEarlyModalTrip(trip);
+      return;
+    }
+    executeStartLiveTrip(trip);
   };
 
   const stopOperatorGps = async () => {
@@ -761,6 +802,11 @@ export const LiveTrackScreen: React.FC<Props> = ({
                         <Text style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 3 }}>
                           {formatShortDate(trip.departureTime)} • Departs {formatTime(trip.departureTime)} • Arrives {formatTime(trip.arrivalTime)}
                         </Text>
+                        {trip.earlyDeparture && (
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309', marginTop: 3 }}>
+                            Early Departure ({trip.earlyDepartureMinutes ?? 0}m early){trip.earlyDepartureReason ? `: ${trip.earlyDepartureReason}` : ''}
+                          </Text>
+                        )}
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
                           <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text }}>
                             {bookedCnt} booked / {trip.totalSeats} seats
@@ -783,18 +829,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
                                 borderRadius: 10,
                                 alignItems: 'center',
                               }}
-                              onPress={async () => {
-                                setLifecycleBusyId(trip.id);
-                                try {
-                                  await safargoApi.startOperatorTrip(trip.id);
-                                  await Promise.all([loadFleet(), refreshSync()]);
-                                  Alert.alert('Live Trip Started', `${trip.busNumber} is now live across customer & admin portals.`);
-                                } catch (e) {
-                                  Alert.alert('Could Not Start Trip', (e as Error).message);
-                                } finally {
-                                  setLifecycleBusyId(null);
-                                }
-                              }}
+                              onPress={() => handleRequestStartLive(trip)}
                             >
                               <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 12 }}>
                                 Start Live Trip
@@ -813,6 +848,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
                             onPress={async () => {
                               setLifecycleBusyId(trip.id);
                               try {
+                                await stopOperatorGps().catch(() => {});
                                 const res = await safargoApi.completeOperatorTrip(trip.id);
                                 await Promise.all([loadFleet(), refreshSync()]);
                                 Alert.alert(
@@ -918,20 +954,13 @@ export const LiveTrackScreen: React.FC<Props> = ({
 
                   {tripManifest.schedule.status !== 'completed' &&
                     (tripManifest.schedule as any).tripStatus !== 'completed' &&
+                    tripManifest.schedule.lifecycleState !== 'completed' &&
                     tripManifest.schedule.status !== 'cancelled' && (
                       <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
                         {tripManifest.schedule.status !== 'departed' && (
                           <TouchableOpacity
                             style={[styles.broadcastBtn, { flex: 1, marginTop: 0, backgroundColor: COLORS.primary }]}
-                            onPress={async () => {
-                              try {
-                                await safargoApi.startOperatorTrip(tripManifest.schedule.id);
-                                await Promise.all([loadFleet(), refreshSync()]);
-                                Alert.alert('Live Trip Started', 'Trip is now live everywhere!');
-                              } catch (e) {
-                                Alert.alert('Error', (e as Error).message);
-                              }
-                            }}
+                            onPress={() => handleRequestStartLive(tripManifest.schedule)}
                           >
                             <Ionicons name="radio-outline" size={18} color="#FFFFFF" />
                             <Text style={styles.broadcastBtnText}>Live Trip</Text>
@@ -941,8 +970,9 @@ export const LiveTrackScreen: React.FC<Props> = ({
                           style={[styles.broadcastBtn, { flex: 1, marginTop: 0, backgroundColor: '#1E293B' }]}
                           onPress={async () => {
                             try {
+                              await stopOperatorGps().catch(() => {});
                               const res = await safargoApi.completeOperatorTrip(tripManifest.schedule.id);
-                              await Promise.all([loadFleet(), refreshSync()]);
+                              await Promise.all([loadFleet(), refreshSync(), loadTripManifest(tripManifest.schedule.id)]);
                               Alert.alert(
                                 'Trip Completed',
                                 `Updated ${res.updatedBookings} booking(s) & notified passengers to rate.`
@@ -1135,12 +1165,14 @@ export const LiveTrackScreen: React.FC<Props> = ({
                         <View style={{ marginTop: 8 }}>
                           <TextInput
                             placeholder="Write official operator response..."
+                            placeholderTextColor="#64748B"
                             value={reviewDrafts[rev.id] ?? ''}
                             onChangeText={(txt) =>
                               setReviewDrafts((prev) => ({ ...prev, [rev.id]: txt }))
                             }
                             style={{
                               backgroundColor: '#FFFFFF',
+                              color: '#0F172A',
                               borderWidth: 1,
                               borderColor: COLORS.border,
                               borderRadius: 10,
@@ -1206,7 +1238,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
                     styles.broadcastBtn,
                     { backgroundColor: broadcasting ? COLORS.danger : COLORS.primary },
                   ]}
-                  onPress={broadcasting ? stopOperatorGps : startOperatorGps}
+                  onPress={broadcasting ? () => stopOperatorGps() : () => startOperatorGps()}
                 >
                   <Ionicons
                     name={
@@ -1253,8 +1285,9 @@ export const LiveTrackScreen: React.FC<Props> = ({
 
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
-                style={styles.qrScannerInput}
+                style={[styles.qrScannerInput, { color: '#0F172A' }]}
                 placeholder="Or paste Ticket ID (SG-TK-...) / QR JSON"
+                placeholderTextColor="#64748B"
                 value={qrInput}
                 onChangeText={setQrInput}
                 autoCapitalize="none"
@@ -1528,8 +1561,9 @@ export const LiveTrackScreen: React.FC<Props> = ({
 
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 <TextInput
-                  style={[styles.qrScannerInput, { backgroundColor: '#FFFFFF' }]}
+                  style={[styles.qrScannerInput, { backgroundColor: '#FFFFFF', color: '#0F172A' }]}
                   placeholder="Manual fallback: paste Ticket ID (SG-TK-...)"
+                  placeholderTextColor="#64748B"
                   value={qrInput}
                   onChangeText={setQrInput}
                   autoCapitalize="none"
@@ -1621,7 +1655,68 @@ export const LiveTrackScreen: React.FC<Props> = ({
             </TouchableOpacity>
           );
         })}
-      </ScrollView>
+        {/* Early Trip Departure Reason Confirmation Modal */}
+      <Modal
+        visible={earlyModalTrip !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEarlyModalTrip(null)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', padding: 20 }}>
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 18, padding: 18, gap: 10 }}>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F172A' }}>
+              Early Trip Departure
+            </Text>
+            <Text style={{ fontSize: 13, color: '#475569', lineHeight: 19 }}>
+              You are starting this trip before its scheduled departure time. Please provide a reason.
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 12,
+                padding: 12,
+                color: '#0F172A',
+                backgroundColor: '#F8FAFC',
+                minHeight: 74,
+                textAlignVertical: 'top',
+                fontSize: 13.5,
+              }}
+              multiline
+              placeholder="Enter reason for early departure"
+              placeholderTextColor="#64748B"
+              value={earlyReasonText}
+              onChangeText={setEarlyReasonText}
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={{ flex: 1, paddingVertical: 11, borderRadius: 12, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center' }}
+                onPress={() => setEarlyModalTrip(null)}
+              >
+                <Text style={{ color: '#334155', fontWeight: '700' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={!earlyReasonText.trim() || Boolean(lifecycleBusyId)}
+                style={{
+                  flex: 1.4,
+                  paddingVertical: 11,
+                  borderRadius: 12,
+                  backgroundColor: !earlyReasonText.trim() ? '#94A3B8' : COLORS.primary,
+                  alignItems: 'center',
+                }}
+                onPress={() => {
+                  if (earlyModalTrip && earlyReasonText.trim()) {
+                    executeStartLiveTrip(earlyModalTrip, earlyReasonText.trim());
+                  }
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Confirm and Start Trip</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    </ScrollView>
 
       {initialLoading && !selectedBus ? (
         <View style={styles.loaderBox}>
@@ -1900,12 +1995,30 @@ export const LiveTrackScreen: React.FC<Props> = ({
               </View>
             </View>
 
+            {/* Driver, Early Departure & Chronological Trip Times */}
+            {(selectedBus.driverName || selectedBus.earlyDepartureReason) && (
+              <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 10, marginTop: 10, borderWidth: 1, borderColor: '#E2E8F0', gap: 4 }}>
+                {selectedBus.driverName && (
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#0F172A' }}>
+                    Driver: {selectedBus.driverName}{selectedBus.driverPhone ? ` (${selectedBus.driverPhone})` : ''}
+                  </Text>
+                )}
+                {selectedBus.earlyDeparture && (
+                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#B45309' }}>
+                    Started {selectedBus.earlyDepartureMinutes ?? 0} min early{selectedBus.earlyDepartureReason ? ` • ${selectedBus.earlyDepartureReason}` : ''}
+                  </Text>
+                )}
+              </View>
+            )}
+
             {/* Estimated Trip Start Date/Time & End Date/Time */}
             <View style={styles.tripScheduleGrid}>
               <View style={styles.tripScheduleBox}>
-                <Text style={styles.tripSchedLbl}>EST. TRIP START</Text>
+                <Text style={styles.tripSchedLbl}>
+                  {selectedBus.actualStartedAt ? 'ACTUAL TRIP START' : 'EST. TRIP START'}
+                </Text>
                 <Text style={styles.tripSchedVal}>
-                  {formatDateTime(selectedBus.departureTime)}
+                  {formatDateTime(selectedBus.actualStartedAt || selectedBus.departureTime)}
                 </Text>
               </View>
               <View style={styles.tripScheduleBox}>
@@ -2072,9 +2185,9 @@ export const LiveTrackScreen: React.FC<Props> = ({
                     [
                       { text: 'Cancel', style: 'cancel' },
                       {
-                        text: 'Call KSA 911',
+                        text: 'Call Emergency 112',
                         style: 'destructive',
-                        onPress: () => Linking.openURL('tel:911').catch(() => {}),
+                        onPress: () => Linking.openURL('tel:112').catch(() => {}),
                       },
                       {
                         text: 'Share SOS Location',
@@ -2094,6 +2207,67 @@ export const LiveTrackScreen: React.FC<Props> = ({
           )}
         </>
       )}
+      {/* Early Trip Departure Reason Confirmation Modal */}
+      <Modal
+        visible={earlyModalTrip !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setEarlyModalTrip(null)}
+      >
+        <View style={{ flex: 1, backgroundColor: 'rgba(15,23,42,0.55)', justifyContent: 'center', padding: 20 }}>
+          <View style={{ backgroundColor: '#FFFFFF', borderRadius: 18, padding: 18, gap: 10 }}>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: '#0F172A' }}>
+              Early Trip Departure
+            </Text>
+            <Text style={{ fontSize: 13, color: '#475569', lineHeight: 19 }}>
+              You are starting this trip before its scheduled departure time. Please provide a reason.
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 12,
+                padding: 12,
+                color: '#0F172A',
+                backgroundColor: '#F8FAFC',
+                minHeight: 74,
+                textAlignVertical: 'top',
+                fontSize: 13.5,
+              }}
+              multiline
+              placeholder="Enter reason for early departure"
+              placeholderTextColor="#64748B"
+              value={earlyReasonText}
+              onChangeText={setEarlyReasonText}
+            />
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 4 }}>
+              <TouchableOpacity
+                style={{ flex: 1, paddingVertical: 11, borderRadius: 12, borderWidth: 1, borderColor: '#CBD5E1', alignItems: 'center' }}
+                onPress={() => setEarlyModalTrip(null)}
+              >
+                <Text style={{ color: '#334155', fontWeight: '700' }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                disabled={!earlyReasonText.trim() || Boolean(lifecycleBusyId)}
+                style={{
+                  flex: 1.4,
+                  paddingVertical: 11,
+                  borderRadius: 12,
+                  backgroundColor: !earlyReasonText.trim() ? '#94A3B8' : COLORS.primary,
+                  alignItems: 'center',
+                }}
+                onPress={() => {
+                  if (earlyModalTrip && earlyReasonText.trim()) {
+                    executeStartLiveTrip(earlyModalTrip, earlyReasonText.trim());
+                  }
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '800' }}>Confirm and Start Trip</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 };

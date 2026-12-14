@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bell,
-  Bus,
   CheckCircle2,
   Clock,
   Globe,
@@ -18,6 +17,7 @@ import { AddOnsPage } from './AddOnsPage';
 import { BoardingDroppingPage } from './BoardingDroppingPage';
 import { CheckoutPaymentPage } from './CheckoutPaymentPage';
 import { ConfirmationPage } from './ConfirmationPage';
+import { CustomerLiveTrackPage } from './CustomerLiveTrackPage';
 import { CustomerProvider, type CustomerRoute, useCustomer } from './CustomerContext';
 import { CustomerHomePage } from './CustomerHomePage';
 import { MyBookingsPage } from './MyBookingsPage';
@@ -60,6 +60,8 @@ const CustomerShell: React.FC = () => {
     tr,
     toast,
     showToast,
+    accountSuspendedMessage,
+    clearSuspendedMessage,
   } = useCustomer();
 
   const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
@@ -197,18 +199,17 @@ const CustomerShell: React.FC = () => {
                 letterSpacing: '-0.02em',
               }}
             >
-              <span
+              <img
+                src="/safargo-logo.png"
+                alt="SafarGo Logo"
                 style={{
-                  width: 34,
-                  height: 34,
+                  width: 36,
+                  height: 36,
                   borderRadius: 10,
-                  background: 'linear-gradient(135deg, #0d9488, #14b8a6)',
-                  display: 'grid',
-                  placeItems: 'center',
+                  objectFit: 'cover',
+                  border: '1px solid rgba(255,255,255,0.2)',
                 }}
-              >
-                <Bus size={18} />
-              </span>
+              />
               SafarGo
             </button>
 
@@ -480,6 +481,33 @@ const CustomerShell: React.FC = () => {
 
       {/* Main Routed Page */}
       <main style={{ maxWidth: 1320, margin: '0 auto', padding: '24px 20px 60px', width: '100%' }}>
+        {accountSuspendedMessage && (
+          <div
+            className="card"
+            style={{
+              padding: 16,
+              marginBottom: 18,
+              background: '#fef2f2',
+              borderColor: '#fecaca',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 12,
+              color: '#991b1b',
+            }}
+          >
+            <div>
+              <strong>Account Suspended:</strong> {accountSuspendedMessage}
+            </div>
+            <button
+              className="btn-outline"
+              style={{ borderColor: '#fca5a5', color: '#991b1b' }}
+              onClick={clearSuspendedMessage}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {route === 'home' && <CustomerHomePage />}
         {route === 'results' && <SearchResultsPage />}
         {route === 'seats' && <SeatSelectionPage />}
@@ -489,6 +517,7 @@ const CustomerShell: React.FC = () => {
         {(route === 'checkout' || route === 'payment') && <CheckoutPaymentPage />}
         {route === 'confirmation' && <ConfirmationPage />}
         {route === 'my-bookings' && <MyBookingsPage />}
+        {route === 'live-track' && <CustomerLiveTrackPage />}
       </main>
 
       {/* Toast */}
@@ -539,15 +568,58 @@ const CustomerShell: React.FC = () => {
             <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>You are all caught up.</p>
           ) : (
             <div style={{ display: 'grid', gap: 8 }}>
-              {notifications.slice(0, 10).map((n: any) => (
-                <div
-                  key={n.id}
-                  style={{ padding: 10, borderRadius: 10, background: 'var(--surface-soft)', fontSize: 12.5 }}
-                >
-                  <strong>{n.title}</strong>
-                  <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{n.message}</div>
-                </div>
-              ))}
+              {notifications.slice(0, 12).map((n: any) => {
+                const isLive = n.type === 'trip_live' && n.metadata?.scheduleId;
+                const isComp = n.type === 'trip_completed' && n.metadata?.bookingId;
+                const isAband = Boolean(n.metadata?.destination);
+                const clickable = Boolean(isLive || isComp || isAband);
+                return (
+                  <button
+                    key={n.id}
+                    type="button"
+                    onClick={() => {
+                      webApi.markCustomerNotificationRead(n.id).catch(() => {});
+                      refreshCustomerData();
+                      setNotifOpen(false);
+                      if (isLive) {
+                        navigate('live-track', { scheduleId: n.metadata.scheduleId });
+                      } else if (isComp) {
+                        navigate('my-bookings', { reviewBookingId: n.metadata.bookingId });
+                      } else if (isAband) {
+                        navigate('results', {
+                          from: n.metadata.origin || '',
+                          to: n.metadata.destination,
+                          date: n.metadata.date || new Date().toISOString().slice(0, 10),
+                        });
+                      }
+                    }}
+                    style={{
+                      textAlign: 'left',
+                      border: '1px solid var(--border)',
+                      cursor: clickable ? 'pointer' : 'default',
+                      padding: 10,
+                      borderRadius: 10,
+                      background: !n.read ? '#f0fdfa' : 'var(--surface-soft)',
+                      fontSize: 12.5,
+                      color: 'var(--text)',
+                    }}
+                  >
+                    <strong>{n.title}</strong>
+                    <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>{n.body || n.message}</div>
+                    {clickable && (
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: isLive ? '#dc2626' : '#0f766e', marginTop: 4 }}>
+                        {isLive
+                          ? 'Open Live Trip Tracking →'
+                          : isComp
+                            ? n.metadata?.reviewed
+                              ? 'View Submitted Review →'
+                              : 'Rate & Review Ride →'
+                            : 'View Best Matching Bus →'}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

@@ -634,12 +634,29 @@ export const MyBookingsPage: React.FC = () => {
                     >
                       <Printer size={14} /> Ticket & QRs
                     </button>
+                    {tab === 'upcoming' && (b.outbound?.scheduleId || b.scheduleId) && (
+                      <button
+                        className={b.isLiveTrip || b.tripLifecycleState === 'in_progress' ? 'btn-primary' : 'btn-outline'}
+                        onClick={() =>
+                          navigate('live-track', {
+                            scheduleId: b.outbound?.scheduleId || b.scheduleId,
+                          })
+                        }
+                      >
+                        <MapPin size={14} />{' '}
+                        {b.isLiveTrip || b.tripLifecycleState === 'in_progress'
+                          ? 'Track Live Bus'
+                          : 'Track Bus'}
+                      </button>
+                    )}
                     {(() => {
                       const st = (b.status || '').toLowerCase();
                       const isBoarded =
                         st === 'onboarded' ||
                         st === 'boarded' ||
                         st === 'completed' ||
+                        Boolean(b.isLiveTrip) ||
+                        (b.tripLifecycleState || '').toLowerCase() === 'in_progress' ||
                         Boolean(b.outbound?.checkedIn) ||
                         Boolean(b.outbound?.seatQrTickets?.some((t: any) => t.checkedIn));
                       const depIso = b.outbound?.departureTime || b.departureTime;

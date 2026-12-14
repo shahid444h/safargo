@@ -38,6 +38,8 @@ export const BookingsScreen: React.FC = () => {
     openLiveTracking,
     openExploreWithRoute,
     cancellationPolicy,
+    reviewBookingTarget,
+    clearReviewBookingTarget,
   } = useApp();
   const [tab, setTab] = useState<'upcoming' | 'completed' | 'cancelled'>('upcoming');
   const [qrBooking, setQrBooking] = useState<Booking | null>(null);
@@ -78,22 +80,18 @@ export const BookingsScreen: React.FC = () => {
   }, [bookings.length]);
 
   const filtered = useMemo(() => {
-    const now = Date.now();
     return bookings.filter((b) => {
-      const isBoarded =
-        b.status === 'ONBOARDED' ||
-        b.status === 'COMPLETED' ||
-        Boolean(b.outbound?.checkedIn) ||
-        Boolean(b.outbound?.seatQrTickets?.some((t) => t.checkedIn));
-      const arrPast = new Date(b.outbound.arrivalTime).getTime() < now;
+      const isCompleted =
+        b.status === 'COMPLETED' || b.tripLifecycleState === 'completed';
       if (tab === 'upcoming') {
         return (
-          (b.status === 'CONFIRMED' || b.status === 'PENDING_OPERATOR') &&
-          !isBoarded &&
-          !arrPast
+          (b.status === 'CONFIRMED' ||
+            b.status === 'PENDING_OPERATOR' ||
+            b.status === 'ONBOARDED') &&
+          !isCompleted
         );
       }
-      if (tab === 'completed') return isBoarded || (b.status !== 'CANCELLED' && b.status !== 'REJECTED' && arrPast);
+      if (tab === 'completed') return isCompleted;
       return b.status === 'CANCELLED' || b.status === 'REJECTED';
     });
   }, [bookings, tab]);
@@ -105,10 +103,37 @@ export const BookingsScreen: React.FC = () => {
       if ((b as any).hasReview || reviewedBookingIds.has(b.id) || promptDismissedIds.includes(b.id)) {
         return false;
       }
-      const arrPast = new Date(b.outbound.arrivalTime).getTime() < Date.now();
-      return b.status === 'COMPLETED' || b.outbound.checkedIn || arrPast;
+      return b.status === 'COMPLETED' || b.tripLifecycleState === 'completed';
     });
   }, [bookings, reviews, promptDismissedIds]);
+
+  useEffect(() => {
+    if (!reviewBookingTarget) return;
+    const b = bookings.find((item) => item.id === reviewBookingTarget.bookingId);
+    if (!b) return;
+    const rev = reviews.find((r) => r.bookingId === b.id) || b.existingReview;
+    const isCompleted = b.status === 'COMPLETED' || b.tripLifecycleState === 'completed';
+    if (rev) {
+      setTab('completed');
+      Alert.alert(
+        'Review Already Submitted',
+        `You rated ${b.outbound.operatorName} ${'★'.repeat(rev.rating)} (${rev.rating}/5)${
+          rev.comment ? `\n\n"${rev.comment}"` : ''
+        }`
+      );
+    } else if (isCompleted) {
+      setTab('completed');
+      setRating(5);
+      setComment('');
+      setReviewTarget(b);
+    } else {
+      Alert.alert(
+        'Trip Not Completed Yet',
+        'Trip ratings become available once your operator marks this journey as Trip Completed.'
+      );
+    }
+    clearReviewBookingTarget();
+  }, [reviewBookingTarget, bookings, reviews, clearReviewBookingTarget]);
 
   useEffect(() => {
     if (
@@ -412,22 +437,62 @@ export const BookingsScreen: React.FC = () => {
                       </Text>
                     </TouchableOpacity>
                   )}
+                  {b.isLiveTrip || b.tripLifecycleState === 'in_progress' ? (
+                    <View
+                      style={[
+                        styles.statusPill,
+                        { backgroundColor: '#FEE2E2', flexDirection: 'row', alignItems: 'center', gap: 4 },
+                      ]}
+                    >
+                      <Ionicons name="radio" size={12} color="#DC2626" />
+                      <Text style={[styles.statusText, { color: '#DC2626' }]}>
+                        LIVE NOW
+                      </Text>
+                    </View>
+                  ) : null}
                   {tab === 'upcoming' &&
                     b.status !== 'CANCELLED' &&
-                    b.status !== 'REJECTED' &&
-                    !b.outbound?.checkedIn &&
-                    !b.outbound?.seatQrTickets?.some((t) => t.checkedIn) && (
+                    b.status !== 'REJECTED' && (
                       <TouchableOpacity
-                        style={styles.rateBtn}
+                        style={[
+                          styles.rateBtn,
+                          (b.isLiveTrip || b.tripLifecycleState === 'in_progress') && {
+                            backgroundColor: '#FEF2F2',
+                            borderColor: '#FCA5A5',
+                          },
+                        ]}
                         onPress={() => openLiveTracking(b.outbound.scheduleId)}
                       >
-                        <Ionicons name="navigate" size={14} color={COLORS.primaryDark} />
-                        <Text style={[styles.rateBtnText, { color: COLORS.primaryDark }]}>
-                          Track Bus
+                        <Ionicons
+                          name="navigate"
+                          size={14}
+                          color={
+                            b.isLiveTrip || b.tripLifecycleState === 'in_progress'
+                              ? '#DC2626'
+                              : COLORS.primaryDark
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.rateBtnText,
+                            {
+                              color:
+                                b.isLiveTrip || b.tripLifecycleState === 'in_progress'
+                                  ? '#DC2626'
+                                  : COLORS.primaryDark,
+                            },
+                          ]}
+                        >
+                          {b.isLiveTrip || b.tripLifecycleState === 'in_progress'
+                            ? 'Track Live Bus'
+                            : 'Track Bus'}
                         </Text>
                       </TouchableOpacity>
                     )}
                   {(b.status === 'CONFIRMED' || b.status === 'PENDING_OPERATOR') &&
+                    !b.isLiveTrip &&
+                    b.tripLifecycleState !== 'in_progress' &&
+                    b.tripLifecycleState !== 'completed' &&
                     !b.outbound?.checkedIn &&
                     !b.outbound?.seatQrTickets?.some((t) => t.checkedIn) &&
                     new Date(b.outbound.departureTime).getTime() > Date.now() && (
@@ -438,24 +503,20 @@ export const BookingsScreen: React.FC = () => {
                         <Text style={styles.cancelBtnText}>{t.cancelBooking}</Text>
                       </TouchableOpacity>
                     )}
-                  {(b.status === 'COMPLETED' ||
-                    b.status === 'ONBOARDED' ||
-                    b.outbound?.checkedIn ||
-                    b.outbound?.seatQrTickets?.some((t) => t.checkedIn) ||
-                    new Date(b.outbound.departureTime).getTime() < Date.now()) &&
-                    b.status !== 'CANCELLED' &&
-                    b.status !== 'REJECTED' && (
+                  {(b.status === 'COMPLETED' || b.tripLifecycleState === 'completed') &&
+                    !reviews.some((r) => r.bookingId === b.id) &&
+                    !b.hasReview && (
                       <TouchableOpacity
                         style={styles.rateBtn}
                         onPress={() => {
-                        setReviewTarget(b);
-                        setRating(5);
-                      }}
-                    >
-                      <Ionicons name="star" size={14} color={COLORS.amber} />
-                      <Text style={styles.rateBtnText}>{t.rateTrip}</Text>
-                    </TouchableOpacity>
-                  )}
+                          setReviewTarget(b);
+                          setRating(5);
+                        }}
+                      >
+                        <Ionicons name="star" size={14} color={COLORS.amber} />
+                        <Text style={styles.rateBtnText}>{t.rateTrip}</Text>
+                      </TouchableOpacity>
+                    )}
                 </View>
               </View>
             </View>
@@ -493,6 +554,7 @@ export const BookingsScreen: React.FC = () => {
               style={styles.textArea}
               multiline
               placeholder="Comments (if any) — boarding, comfort, punctuality, AC..."
+              placeholderTextColor="#64748B"
               value={comment}
               onChangeText={setComment}
             />
@@ -581,6 +643,7 @@ export const BookingsScreen: React.FC = () => {
                 style={[styles.textArea, { height: 74, marginTop: 8 }]}
                 multiline
                 placeholder="Additional details (optional unless Other selected)..."
+                placeholderTextColor="#64748B"
                 value={cancelDetails}
                 onChangeText={setCancelDetails}
               />

@@ -28,7 +28,42 @@ const MainShell: React.FC = () => {
     trackedScheduleId,
     loggedInOperator,
     logout,
+    accountSuspendedMessage,
+    clearSuspendedMessage,
   } = useApp();
+
+  if (accountSuspendedMessage) {
+    return (
+      <SafeAreaView style={[styles.safe, { justifyContent: 'center', padding: 24 }]}>
+        <StatusBar style="light" />
+        <View style={{ backgroundColor: '#FFFFFF', borderRadius: 20, padding: 22, gap: 12 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Ionicons name="ban" size={26} color="#DC2626" />
+            <Text style={{ fontSize: 18, fontWeight: '800', color: '#991B1B', flex: 1 }}>
+              Account Suspended
+            </Text>
+          </View>
+          <Text style={{ fontSize: 14, color: '#334155', lineHeight: 20 }}>
+            {accountSuspendedMessage}
+          </Text>
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#0F172A',
+              paddingVertical: 12,
+              borderRadius: 12,
+              alignItems: 'center',
+              marginTop: 4,
+            }}
+            onPress={clearSuspendedMessage}
+          >
+            <Text style={{ color: '#FFFFFF', fontWeight: '800', fontSize: 14 }}>
+              Back to Sign In
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   if (!authRole && !guestBrowsing) {
     return (

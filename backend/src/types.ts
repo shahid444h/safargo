@@ -51,6 +51,8 @@ export interface RegisteredBus {
   upperRows?: number;
   upperCols?: number;
   totalSeats: number;
+  driverName?: string;
+  driverPhone?: string;
   amenities: string[];
   images: string[];
   seats: BusSeatCell[];
@@ -317,6 +319,8 @@ export interface Schedule {
   specialOfferText?: string;
   currency: string;
   totalSeats: number;
+  driverName?: string;
+  driverPhone?: string;
   amenities: string[];
   cancellationPolicy: string;
   freeCancellation?: boolean;
@@ -330,6 +334,10 @@ export interface Schedule {
   lifecycleState?: TripLifecycleState;
   actualStartedAt?: string;
   actualCompletedAt?: string;
+  earlyDeparture?: boolean;
+  earlyDepartureMinutes?: number;
+  earlyDepartureReason?: string;
+  earlyDepartureBy?: string;
   assignedDriverName?: string;
   assignedDriverPhone?: string;
   cancelledReason?: string;
@@ -550,6 +558,8 @@ export interface NotificationItem {
     origin?: string;
     destination?: string;
     date?: string;
+    searchId?: string;
+    reviewed?: boolean;
     alternativeScheduleIds?: string[];
   };
   createdAt: string;

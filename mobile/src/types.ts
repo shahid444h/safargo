@@ -59,6 +59,12 @@ export interface Schedule {
   discountLabel?: string;
   freeCancellation?: boolean;
   liveTrackingAvailable?: boolean;
+  lifecycleState?: 'draft' | 'published' | 'upcoming' | 'scheduled' | 'boarding' | 'in_progress' | 'completed' | 'cancelled' | 'expired';
+  actualStartedAt?: string;
+  actualCompletedAt?: string;
+  earlyDeparture?: boolean;
+  earlyDepartureMinutes?: number;
+  earlyDepartureReason?: string;
   operator: Operator;
   availableSeats: number;
   departureBucket: TimeBucket;
@@ -188,6 +194,18 @@ export interface Booking {
   cancelledAt?: string;
   refundAmount?: number;
   refundStatus?: 'none' | 'pending_admin' | 'processing' | 'refunded' | 'rejected';
+  tripLifecycleState?: 'draft' | 'published' | 'upcoming' | 'scheduled' | 'boarding' | 'in_progress' | 'completed' | 'cancelled' | 'expired';
+  isLiveTrip?: boolean;
+  actualStartedAt?: string;
+  actualCompletedAt?: string;
+  hasReview?: boolean;
+  existingReview?: {
+    id: string;
+    rating: number;
+    comment: string;
+    createdAt: string;
+    operatorResponse?: string;
+  } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -236,11 +254,17 @@ export interface NotificationItem {
     | 'anniversary'
     | 'event'
     | 'trip_cancelled'
+    | 'trip_live'
+    | 'trip_completed'
     | 'abandoned_search'
     | 'review_escalation';
   read: boolean;
   metadata?: {
     scheduleId?: string;
+    bookingId?: string;
+    pnr?: string;
+    searchId?: string;
+    reviewed?: boolean;
     origin?: string;
     destination?: string;
     date?: string;
@@ -322,7 +346,10 @@ export interface LiveBusTelemetry {
   headingDeg: number;
   speedKmh: number;
   accuracyMeters?: number;
-  gpsSource: 'live_device' | 'simulated';
+  gpsSource: 'live_device' | 'simulated' | 'unavailable';
+  lastRealGpsAtMs?: number | null;
+  driverName?: string;
+  driverPhone?: string;
   seq?: number;
   totalMovedMeters?: number;
   recentTrail?: GeoPoint[];
@@ -337,6 +364,12 @@ export interface LiveBusTelemetry {
   departureTime?: string;
   arrivalTime?: string;
   durationMinutes?: number;
+  lifecycleState?: 'draft' | 'published' | 'upcoming' | 'scheduled' | 'boarding' | 'in_progress' | 'completed' | 'cancelled' | 'expired';
+  actualStartedAt?: string;
+  actualCompletedAt?: string;
+  earlyDeparture?: boolean;
+  earlyDepartureMinutes?: number;
+  earlyDepartureReason?: string;
   waypoints: GeoPoint[];
   updatedAtMs: number;
 }

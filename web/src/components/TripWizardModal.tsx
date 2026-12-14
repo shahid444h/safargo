@@ -182,11 +182,17 @@ export const TripWizardModal: React.FC<Props> = ({
   );
   const [baseFare, setBaseFare] = useState(String(editingSchedule?.price ?? 1040));
 
-  // Step 5 & 6: Departure & Recurrence
+  // Step 5 & 6: Departure & Recurrence (preserve local wall-clock for datetime-local input)
+  const toLocalDateTimeInput = (dt: Date) => {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(
+      dt.getHours()
+    )}:${pad(dt.getMinutes())}`;
+  };
   const [departureLocal, setDepartureLocal] = useState(
     editingSchedule?.departureTime
-      ? new Date(editingSchedule.departureTime).toISOString().slice(0, 16)
-      : new Date(Date.now() + 2 * 3_600_000).toISOString().slice(0, 16)
+      ? toLocalDateTimeInput(new Date(editingSchedule.departureTime))
+      : toLocalDateTimeInput(new Date(Date.now() + 2 * 3_600_000))
   );
   const [repeatMode, setRepeatMode] = useState<'single' | 'daily' | 'weekdays'>('single');
   const [repeatDays, setRepeatDays] = useState('7');

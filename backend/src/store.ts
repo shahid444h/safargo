@@ -354,6 +354,24 @@ export function sanitizeAgent(a: TravelAgent): Omit<TravelAgent, 'passwordHash'>
   return safe;
 }
 
+export const SUSPENDED_ACCOUNT_MESSAGE =
+  'Account Suspended. Your account has been suspended. Please contact the administrator for assistance.';
+
+export function ensureChronologicalArrival(
+  departureIso: string,
+  arrivalIso?: string,
+  durationMinutes = 180
+): string {
+  const depMs = new Date(departureIso).getTime();
+  if (!Number.isFinite(depMs)) return arrivalIso || departureIso;
+  const arrMs = arrivalIso ? new Date(arrivalIso).getTime() : NaN;
+  const safeDurMs = Math.max(15, Math.round(durationMinutes || 180)) * 60_000;
+  if (!Number.isFinite(arrMs) || arrMs <= depMs) {
+    return new Date(depMs + safeDurMs).toISOString();
+  }
+  return new Date(arrMs).toISOString();
+}
+
 export function getTimeBucket(isoDate: string): TimeBucket {
   const hour = new Date(isoDate).getHours();
   if (hour < 6) return 'night'; // 12:00 AM - 6:00 AM
@@ -395,6 +413,10 @@ export class SafarGoStore {
   public syncVersion = 1;
   private lastTestOtpMap: Record<string, string> = {};
   private checkingInTickets = new Set<string>();
+  private abandonedSearchLog = new Map<
+    string,
+    { sentAtMs: number; searchId?: string; scheduleId?: string }
+  >();
 
   private telemetryProgress: Record<
     string,
@@ -573,29 +595,47 @@ export class SafarGoStore {
     return session;
   }
 
-  public getSession(token?: string): AuthSession | undefined {
-    if (!token) return undefined;
+  public getSessionState(token?: string): {
+    session?: AuthSession;
+    suspended?: boolean;
+    rejected?: boolean;
+    message?: string;
+  } {
+    if (!token) return {};
     const session = this.sessions.find((s) => s.token === token);
-    if (!session) return undefined;
+    if (!session) return {};
     if (session.role === 'passenger' && session.userId) {
       const pax = this.passengers.find((p) => p.id === session.userId);
-      if (pax && (pax.accountStatus === 'suspended' || pax.accountStatus === 'rejected')) {
-        return undefined;
+      if (pax?.accountStatus === 'suspended') {
+        return { suspended: true, message: SUSPENDED_ACCOUNT_MESSAGE };
+      }
+      if (pax?.accountStatus === 'rejected') {
+        return { rejected: true, message: 'Your account application was rejected by the administrator.' };
       }
     }
     if (session.role === 'operator' && session.operatorId) {
       const op = this.operators.find((o) => o.id === session.operatorId);
-      if (op && (op.accountStatus === 'suspended' || op.accountStatus === 'rejected')) {
-        return undefined;
+      if (op?.accountStatus === 'suspended') {
+        return { suspended: true, message: SUSPENDED_ACCOUNT_MESSAGE };
+      }
+      if (op?.accountStatus === 'rejected') {
+        return { rejected: true, message: 'Your operator application was rejected by the administrator.' };
       }
     }
     if (session.role === 'agent' && session.agentId) {
       const ag = this.agents.find((a) => a.id === session.agentId);
-      if (ag && (ag.accountStatus === 'suspended' || ag.accountStatus === 'rejected')) {
-        return undefined;
+      if (ag?.accountStatus === 'suspended') {
+        return { suspended: true, message: SUSPENDED_ACCOUNT_MESSAGE };
+      }
+      if (ag?.accountStatus === 'rejected') {
+        return { rejected: true, message: 'Your agent account was rejected by the administrator.' };
       }
     }
-    return session;
+    return { session };
+  }
+
+  public getSession(token?: string): AuthSession | undefined {
+    return this.getSessionState(token).session;
   }
 
   public revokeSession(token: string): void {
@@ -1071,8 +1111,9 @@ export class SafarGoStore {
       const matchedPax = this.findPassengerByIdentifier(normalizedTarget);
       if (matchedOp && !matchedPax) {
         if (matchedOp.accountStatus === 'suspended') {
-          const err = new Error('This operator account is currently suspended by Admin.');
+          const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
           (err as any).status = 403;
+          (err as any).code = 'ACCOUNT_SUSPENDED';
           throw err;
         }
         if (matchedOp.accountStatus === 'pending' || !matchedOp.verified) {
@@ -1110,8 +1151,9 @@ export class SafarGoStore {
         throw err;
       }
       if (matchedOp.accountStatus === 'suspended') {
-        const err = new Error('This operator account is currently suspended by Admin.');
+        const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
         (err as any).status = 403;
+        (err as any).code = 'ACCOUNT_SUSPENDED';
         throw err;
       }
       effectiveAccountId = matchedOp.id;
@@ -1378,7 +1420,10 @@ export class SafarGoStore {
         throw new Error('Operator account not found.');
       }
       if (op.accountStatus === 'suspended') {
-        throw new Error('This operator account is currently suspended by Admin.');
+        const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
+        (err as any).status = 403;
+        (err as any).code = 'ACCOUNT_SUSPENDED';
+        throw err;
       }
       if (challenge.channel === 'sms') {
         op.mobileVerified = true;
@@ -1597,7 +1642,10 @@ export class SafarGoStore {
       throw new Error('Invalid mobile number/email or password.');
     }
     if (passenger.accountStatus === 'suspended') {
-      throw new Error('This passenger account is suspended. Please contact SafarGo Support.');
+      const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
+      (err as any).status = 403;
+      (err as any).code = 'ACCOUNT_SUSPENDED';
+      throw err;
     }
     if (passenger.accountStatus === 'rejected') {
       throw new Error('This passenger account was rejected by Admin.');
@@ -1673,7 +1721,10 @@ export class SafarGoStore {
       throw new Error('Invalid mobile number/email or password.');
     }
     if (passenger.accountStatus === 'suspended') {
-      throw new Error('This passenger account is suspended. Please contact SafarGo Support.');
+      const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
+      (err as any).status = 403;
+      (err as any).code = 'ACCOUNT_SUSPENDED';
+      throw err;
     }
     if (passenger.accountStatus === 'rejected') {
       throw new Error('This passenger account was rejected by Admin.');
@@ -3731,6 +3782,17 @@ export class SafarGoStore {
       ) {
         throw new Error('Customer-cancelled or rejected bookings cannot be reviewed.');
       }
+      const linkedSchedule = this.schedules.find(
+        (s) => s.id === (input.scheduleId || bk.outbound.scheduleId)
+      );
+      const isOperatorCancelled = bk.status === 'CANCELLED' && bk.cancelledBy === 'operator';
+      const isCompletedTrip =
+        bk.status === 'COMPLETED' ||
+        linkedSchedule?.tripStatus === 'completed' ||
+        linkedSchedule?.status === 'completed';
+      if (!isOperatorCancelled && !isCompletedTrip) {
+        throw new Error('You can rate and review this journey only after the trip is completed.');
+      }
       const existingDup = this.reviews.find((r) => r.bookingId === input.bookingId);
       if (existingDup) {
         throw new Error('A review has already been submitted for this booking.');
@@ -3789,8 +3851,57 @@ export class SafarGoStore {
     const totalScore = operator.rating * operator.reviewCount + clampedRating;
     operator.reviewCount += 1;
     operator.rating = Number((totalScore / operator.reviewCount).toFixed(2));
+    if (input.bookingId) {
+      this.notifications.forEach((n) => {
+        if (
+          n.userId === input.userId &&
+          n.type === 'trip_completed' &&
+          n.metadata?.bookingId === input.bookingId
+        ) {
+          n.read = true;
+          n.metadata = { ...n.metadata, reviewed: true };
+        }
+      });
+    }
     this.bumpSync();
     return review;
+  }
+
+  public enrichBookingForClient(booking: Booking) {
+    const prepared = this.ensureBookingQrTickets(booking);
+    const outSch = this.schedules.find((s) => s.id === prepared.outbound.scheduleId);
+    const rev = this.reviews.find((r) => r.bookingId === prepared.id);
+    const tripLifecycleState = outSch
+      ? this.computeTripLifecycleState(outSch)
+      : prepared.status === 'COMPLETED'
+        ? 'completed'
+        : undefined;
+    return {
+      ...prepared,
+      outbound: {
+        ...prepared.outbound,
+        arrivalTime: ensureChronologicalArrival(
+          prepared.outbound.departureTime,
+          prepared.outbound.arrivalTime,
+          outSch?.durationMinutes
+        ),
+      },
+      tripLifecycleState,
+      isLiveTrip:
+        tripLifecycleState === 'in_progress' ||
+        outSch?.status === 'departed' ||
+        outSch?.tripStatus === 'in_progress',
+      hasReview: Boolean(rev),
+      existingReview: rev
+        ? {
+            id: rev.id,
+            rating: rev.rating,
+            comment: rev.comment,
+            operatorResponse: rev.operatorResponse,
+            createdAt: rev.createdAt,
+          }
+        : undefined,
+    };
   }
 
   public respondToReview(
@@ -4162,6 +4273,26 @@ export class SafarGoStore {
           Math.max(1, geom.waypoints.length - 1)
       )
     );
+    const lifecycleState = this.computeTripLifecycleState(sch);
+    const scheduledArrIso = ensureChronologicalArrival(
+      sch.departureTime,
+      sch.arrivalTime,
+      sch.durationMinutes
+    );
+    const depMs = new Date(sch.departureTime).getTime();
+    const nowMs = Date.now();
+    const tripHasStarted =
+      lifecycleState === 'in_progress' ||
+      sch.status === 'departed' ||
+      sch.tripStatus === 'in_progress' ||
+      isLiveDevice;
+    const computedEtaMs =
+      lifecycleState === 'completed' && sch.actualCompletedAt
+        ? new Date(sch.actualCompletedAt).getTime()
+        : !tripHasStarted && Number.isFinite(depMs) && depMs > nowMs
+          ? new Date(scheduledArrIso).getTime()
+          : Math.max(nowMs + etaMinutes * 60_000, Number.isFinite(depMs) ? depMs + 60_000 : nowMs);
+    const linkedBus = sch.busId ? this.buses.find((b) => b.id === sch.busId) : undefined;
 
     return {
       scheduleId: sch.id,
@@ -4183,15 +4314,24 @@ export class SafarGoStore {
       distanceCoveredKm,
       totalDistanceKm: geom.distanceKm,
       etaMinutes,
-      etaIso: new Date(Date.now() + etaMinutes * 60_000).toISOString(),
+      etaIso: new Date(computedEtaMs).toISOString(),
       nextStop,
       nextStopEtaMinutes,
       status: etaMinutes <= 15 ? 'arriving_soon' : 'on_time',
       departureTime: sch.departureTime,
-      arrivalTime: sch.arrivalTime,
+      arrivalTime: scheduledArrIso,
       durationMinutes: sch.durationMinutes,
+      lifecycleState,
+      actualStartedAt: sch.actualStartedAt,
+      actualCompletedAt: sch.actualCompletedAt,
+      earlyDeparture: sch.earlyDeparture,
+      earlyDepartureMinutes: sch.earlyDepartureMinutes,
+      earlyDepartureReason: sch.earlyDepartureReason,
+      driverName: sch.assignedDriverName || linkedBus?.driverName,
+      driverPhone: sch.assignedDriverPhone || linkedBus?.driverPhone,
       waypoints: geom.waypoints,
       updatedAtMs: st.lastRealGpsAtMs ?? Date.now(),
+      lastRealGpsAtMs: st.lastRealGpsAtMs,
     };
   }
 
@@ -4340,7 +4480,10 @@ export class SafarGoStore {
       );
     }
     if (op.accountStatus === 'suspended') {
-      throw new Error('Operator account is currently suspended by Admin.');
+      const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
+      (err as any).status = 403;
+      (err as any).code = 'ACCOUNT_SUSPENDED';
+      throw err;
     }
     return op;
   }
@@ -4361,7 +4504,10 @@ export class SafarGoStore {
       throw new Error('Invalid operator password.');
     }
     if (op.accountStatus === 'suspended') {
-      throw new Error('This operator account is currently suspended by Admin.');
+      const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
+      (err as any).status = 403;
+      (err as any).code = 'ACCOUNT_SUSPENDED';
+      throw err;
     }
     if (op.accountStatus === 'rejected') {
       throw new Error('This operator account application was rejected by Admin.');
@@ -4453,7 +4599,10 @@ export class SafarGoStore {
       throw new Error('Invalid operator password.');
     }
     if (op.accountStatus === 'suspended') {
-      throw new Error('This operator account is currently suspended by Admin.');
+      const err = new Error(SUSPENDED_ACCOUNT_MESSAGE);
+      (err as any).status = 403;
+      (err as any).code = 'ACCOUNT_SUSPENDED';
+      throw err;
     }
     if (op.accountStatus === 'rejected') {
       throw new Error('This operator account application was rejected by Admin.');
@@ -4920,6 +5069,12 @@ export class SafarGoStore {
     return sch;
   }
 
+  private assertScheduleEditable(sch: Schedule): void {
+    if (sch.status === 'completed' || sch.tripStatus === 'completed') {
+      throw new Error('Completed trips are read-only and cannot be edited or modified.');
+    }
+  }
+
   public updateSchedule(
     scheduleId: string,
     input: {
@@ -4948,6 +5103,7 @@ export class SafarGoStore {
       throw new Error('You do not own this schedule.');
     }
     this.assertOperatorApproved(sch.operatorId);
+    this.assertScheduleEditable(sch);
 
     const confirmedBooked = this.bookedSeatsMap[scheduleId] ?? [];
 
@@ -5039,7 +5195,11 @@ export class SafarGoStore {
     return sch;
   }
 
-  public startLiveTrip(scheduleId: string, ownerOperatorId?: string): Schedule {
+  public startLiveTrip(
+    scheduleId: string,
+    ownerOperatorId?: string,
+    options?: { earlyDepartureReason?: string; startedBy?: string }
+  ): Schedule {
     const sch = this.schedules.find((s) => s.id === scheduleId);
     if (!sch) throw new Error('Schedule not found');
     if (ownerOperatorId && sch.operatorId !== ownerOperatorId) {
@@ -5052,18 +5212,41 @@ export class SafarGoStore {
     if (sch.status === 'completed' || sch.tripStatus === 'completed') {
       throw new Error('Completed trips cannot be restarted.');
     }
+    if (sch.status === 'departed' && sch.tripStatus === 'in_progress') {
+      return { ...sch, lifecycleState: this.computeTripLifecycleState(sch) };
+    }
 
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const scheduledDepMs = new Date(sch.departureTime).getTime();
+    const isEarlyDeparture = Number.isFinite(scheduledDepMs) && nowMs < scheduledDepMs;
+    const cleanReason = (options?.earlyDepartureReason || '').trim();
+    if (isEarlyDeparture && cleanReason.length < 3) {
+      throw new Error(
+        'Early departure reason is required when starting a trip before its scheduled departure time.'
+      );
+    }
+
+    const op = this.operators.find((o) => o.id === sch.operatorId);
     sch.status = 'departed';
     sch.tripStatus = 'in_progress';
     sch.actualStartedAt = sch.actualStartedAt || nowIso;
+    if (isEarlyDeparture) {
+      sch.earlyDeparture = true;
+      sch.earlyDepartureMinutes = Math.max(1, Math.round((scheduledDepMs - nowMs) / 60_000));
+      sch.earlyDepartureReason = cleanReason;
+      sch.earlyDepartureBy = options?.startedBy || op?.name || ownerOperatorId || 'operator';
+    } else {
+      sch.earlyDeparture = false;
+      sch.earlyDepartureMinutes = 0;
+      sch.earlyDepartureReason = undefined;
+    }
 
     const tel = this.ensureTelemetry(sch.id);
     if (tel.progress01 <= 0) tel.progress01 = 0.05;
     if (tel.speedKmh <= 0) tel.speedKmh = 58;
     tel.seq += 1;
 
-    const op = this.operators.find((o) => o.id === sch.operatorId);
     const affectedBookings = this.bookings.filter(
       (b) =>
         (b.outbound.scheduleId === sch.id || b.returnLeg?.scheduleId === sch.id) &&
@@ -5077,7 +5260,7 @@ export class SafarGoStore {
       this.addNotification(
         bk.userId,
         `Trip Live • ${sch.origin} → ${sch.destination}`,
-        `${op?.name || 'Your bus'} (${sch.busNumber}) has started the live trip. Track live bus location and ETA now.`,
+        `${op?.name || 'Your bus'} (${sch.busNumber}) has started its live journey${isEarlyDeparture ? ' (early departure)' : ''}. Tap to track live bus location & ETA.`,
         'trip_live',
         { bookingId: bk.id, scheduleId: sch.id }
       );
@@ -5085,10 +5268,14 @@ export class SafarGoStore {
 
     this.recordAudit(
       ownerOperatorId || 'operator',
-      'schedule_start_live',
+      isEarlyDeparture ? 'schedule_start_live_early' : 'schedule_start_live',
       'schedule',
       sch.id,
-      `Started live trip for ${sch.busNumber} (${sch.origin} -> ${sch.destination})`
+      `Started live trip for ${sch.busNumber} (${sch.origin} -> ${sch.destination})${
+        isEarlyDeparture
+          ? ` — STARTED EARLY by ${sch.earlyDepartureMinutes} min. Reason: ${cleanReason}`
+          : ''
+      }`
     );
     this.bumpSync();
     return { ...sch, lifecycleState: this.computeTripLifecycleState(sch) };
@@ -5205,6 +5392,7 @@ export class SafarGoStore {
       throw new Error('You do not own this schedule.');
     }
     this.assertOperatorApproved(sch.operatorId);
+    this.assertScheduleEditable(sch);
     const cleaned: Record<string, number> = { ...(sch.seatPricing ?? {}) };
     for (const [seat, raw] of Object.entries(seatPricing)) {
       const num = Math.round(Number(raw));
@@ -5231,6 +5419,7 @@ export class SafarGoStore {
       throw new Error('You do not own this schedule.');
     }
     this.assertOperatorApproved(sch.operatorId);
+    this.assertScheduleEditable(sch);
     if (price <= 0) throw new Error('Price must be positive');
     sch.price = Math.round(price);
     this.bumpSync();
@@ -5248,6 +5437,7 @@ export class SafarGoStore {
       throw new Error('You do not own this schedule.');
     }
     this.assertOperatorApproved(sch.operatorId);
+    this.assertScheduleEditable(sch);
     const confirmedBooked = new Set(this.bookedSeatsMap[scheduleId] ?? []);
     sch.blockedSeats = [...new Set(blockedSeats)]
       .map((s) => s.trim().toUpperCase())
@@ -5933,15 +6123,54 @@ export class SafarGoStore {
     origin?: string;
     destination: string;
     date?: string;
+    searchId?: string;
   }) {
     const destClean = (input.destination || '').trim();
     if (!destClean) return { matchingTrips: [], notification: null };
+    const origClean = (input.origin || '').trim();
+    const dateClean = (input.date || '').trim();
+
+    if (input.userId) {
+      // Never send recommendation if customer already booked a ticket on this route/date
+      const destCity = resolveCityCanonical(destClean).toLowerCase();
+      const origCity = origClean ? resolveCityCanonical(origClean).toLowerCase() : '';
+      const hasBookingForSearch = this.bookings.some((b) => {
+        if (b.userId !== input.userId) return false;
+        if (b.status === 'CANCELLED' || b.status === 'REJECTED') return false;
+        const bkDest = resolveCityCanonical(b.outbound.destination || '').toLowerCase();
+        const bkOrig = resolveCityCanonical(b.outbound.origin || '').toLowerCase();
+        if (bkDest !== destCity) return false;
+        if (origCity && bkOrig !== origCity) return false;
+        if (dateClean && b.outbound.departureTime?.slice(0, 10) !== dateClean) return false;
+        return true;
+      });
+      if (hasBookingForSearch) {
+        return { matchingTrips: [], notification: null, skippedReason: 'already_booked' as const };
+      }
+
+      const routeKey = `${input.userId}:${origCity || 'any'}:${destCity}:${dateClean || 'any'}`;
+      const prevLog = this.abandonedSearchLog.get(routeKey);
+      const twelveHoursMs = 12 * 3_600_000;
+      const nowMs = Date.now();
+      const sameSearchAlreadySent = Boolean(
+        input.searchId &&
+          (prevLog?.searchId === input.searchId ||
+            this.notifications.some(
+              (n) =>
+                n.userId === input.userId &&
+                n.type === 'abandoned_search' &&
+                n.metadata?.searchId === input.searchId
+            ))
+      );
+      if (sameSearchAlreadySent || (prevLog && nowMs - prevLog.sentAtMs < twelveHoursMs)) {
+        return { matchingTrips: [], notification: null, skippedReason: 'already_notified' as const };
+      }
+    }
 
     const matchingTrips = this.searchSchedules({
       origin: input.origin,
       destination: destClean,
       date: input.date,
-      sort: 'price_asc',
     });
 
     const fallbackTrips =
@@ -5949,33 +6178,64 @@ export class SafarGoStore {
         ? matchingTrips
         : this.searchSchedules({
             destination: destClean,
-            sort: 'price_asc',
           });
 
-    const topTrips = fallbackTrips.slice(0, 3);
-    if (!topTrips.length) {
+    const bookable = fallbackTrips.filter((t) => (t.availableSeats ?? 0) > 0);
+    const pool = bookable.length > 0 ? bookable : fallbackTrips;
+    if (!pool.length) {
       return { matchingTrips: [], notification: null };
     }
 
-    const lowestFare = Math.min(...topTrips.map((t) => t.price));
-    const title = `Trips to ${destClean} Available Now`;
-    const body = `${topTrips.length} bus(es) from INR ${lowestFare}: ${topTrips
-      .map(
-        (t) =>
-          `${t.operator.name} (${new Date(t.departureTime).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          })})`
-      )
-      .join(', ')}. Complete your booking!`;
+    // Balance lowest price (55%) + highest operator rating (45%) to pick ONE best bus
+    const prices = pool.map((t) => t.price);
+    const ratings = pool.map((t) => t.operator?.rating ?? 4.0);
+    const minP = Math.min(...prices);
+    const maxP = Math.max(...prices);
+    const minR = Math.min(...ratings);
+    const maxR = Math.max(...ratings);
+
+    const scored = [...pool].sort((a, b) => {
+      const aPriceNorm = maxP > minP ? 1 - (a.price - minP) / (maxP - minP) : 1;
+      const bPriceNorm = maxP > minP ? 1 - (b.price - minP) / (maxP - minP) : 1;
+      const aRatingNorm =
+        maxR > minR
+          ? ((a.operator?.rating ?? 4.0) - minR) / (maxR - minR)
+          : (a.operator?.rating ?? 4.0) / 5;
+      const bRatingNorm =
+        maxR > minR
+          ? ((b.operator?.rating ?? 4.0) - minR) / (maxR - minR)
+          : (b.operator?.rating ?? 4.0) / 5;
+      const scoreA = 0.55 * aPriceNorm + 0.45 * aRatingNorm;
+      const scoreB = 0.55 * bPriceNorm + 0.45 * bRatingNorm;
+      if (Math.abs(scoreB - scoreA) > 0.001) return scoreB - scoreA;
+      return a.price - b.price;
+    });
+
+    const bestTrip = scored[0];
+    const depTimeLabel = new Date(bestTrip.departureTime).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    const ratingVal = Number(bestTrip.operator?.rating ?? 4.5).toFixed(1);
+    const title = `Best Bus Pick to ${destClean} • ${bestTrip.currency || 'INR'} ${bestTrip.price}`;
+    const body = `${bestTrip.operator.name} (${ratingVal}★ • ${bestTrip.busClass}) departs at ${depTimeLabel} from ${bestTrip.currency || 'INR'} ${bestTrip.price}. Tap to finish booking!`;
 
     let notification: NotificationItem | null = null;
     if (input.userId) {
+      const destCity = resolveCityCanonical(destClean).toLowerCase();
+      const origCity = origClean ? resolveCityCanonical(origClean).toLowerCase() : '';
+      const routeKey = `${input.userId}:${origCity || 'any'}:${destCity}:${dateClean || 'any'}`;
+      this.abandonedSearchLog.set(routeKey, {
+        sentAtMs: Date.now(),
+        searchId: input.searchId,
+        scheduleId: bestTrip.id,
+      });
       notification = this.addNotification(input.userId, title, body, 'abandoned_search', {
         origin: input.origin,
         destination: destClean,
         date: input.date,
-        alternativeScheduleIds: topTrips.map((t) => t.id),
+        searchId: input.searchId,
+        alternativeScheduleIds: [bestTrip.id],
       });
       this.bumpSync();
     }
@@ -5983,7 +6243,8 @@ export class SafarGoStore {
     return {
       title,
       body,
-      matchingTrips: topTrips,
+      bestTrip,
+      matchingTrips: [bestTrip],
       notification,
     };
   }
@@ -6169,6 +6430,9 @@ export class SafarGoStore {
   ) {
     const sch = this.schedules.find((s) => s.id === scheduleId);
     if (!sch) throw new Error('Schedule not found');
+    if (action !== 'cancel') {
+      this.assertScheduleEditable(sch);
+    }
     if (action === 'cancel') {
       this.cancelScheduleByOperator(scheduleId, reason, undefined);
     } else if (action === 'publish') {
@@ -8945,6 +9209,84 @@ export class SafarGoStore {
       passengers,
       activityHistory,
     };
+  }
+
+  public getLiveTripsMonitor(filterOperatorId?: string) {
+    this.autoCompleteElapsedTrips();
+    const nowMs = Date.now();
+    return this.schedules
+      .filter((s) => {
+        if (filterOperatorId && s.operatorId !== filterOperatorId) return false;
+        if (s.status === 'cancelled' || s.tripStatus === 'cancelled') return false;
+        if (s.status === 'completed' || s.tripStatus === 'completed') return false;
+        if (s.tripStatus === 'draft') return false;
+        const lifecycle = this.computeTripLifecycleState(s, nowMs);
+        return lifecycle === 'in_progress' || s.status === 'departed' || s.tripStatus === 'in_progress';
+      })
+      .map((s) => {
+        const op = this.operators.find((o) => o.id === s.operatorId);
+        const linkedBus = s.busId ? this.buses.find((b) => b.id === s.busId) : undefined;
+        const tel = this.getBusTelemetry(s.id);
+        const tripBookings = this.bookings.filter(
+          (b) =>
+            (b.outbound.scheduleId === s.id || b.returnLeg?.scheduleId === s.id) &&
+            b.status !== 'CANCELLED' &&
+            b.status !== 'REJECTED'
+        );
+        const totalBookedPassengers = tripBookings.reduce((sum, b) => {
+          const leg = b.outbound.scheduleId === s.id ? b.outbound : b.returnLeg;
+          return sum + (leg?.seats.length ?? 0);
+        }, 0);
+        const onboardedPassengers = tripBookings.reduce((sum, b) => {
+          const leg = b.outbound.scheduleId === s.id ? b.outbound : b.returnLeg;
+          return (
+            sum +
+            (leg?.seatQrTickets?.filter((t) => t.checkedIn).length ??
+              (leg?.checkedIn ? leg.seats.length : 0))
+          );
+        }, 0);
+        const hasFreshLiveGps =
+          tel.gpsSource === 'live_device' &&
+          Boolean(tel.lastRealGpsAtMs && nowMs - tel.lastRealGpsAtMs < 5 * 60_000);
+
+        return {
+          tripId: s.id,
+          scheduleId: s.id,
+          operatorId: s.operatorId,
+          operatorName: op?.name || 'SafarGo Operator',
+          operatorCode: op?.code || '',
+          busNumber: s.busNumber,
+          busName: s.busName,
+          busClass: s.busClass,
+          driverName: s.assignedDriverName || linkedBus?.driverName || 'Assigned Captain',
+          driverPhone: s.assignedDriverPhone || linkedBus?.driverPhone || op?.phone || '',
+          origin: s.origin,
+          destination: s.destination,
+          scheduledDeparture: s.departureTime,
+          scheduledArrival: tel.arrivalTime || s.arrivalTime,
+          actualStartedAt: s.actualStartedAt,
+          lifecycleState: 'in_progress' as const,
+          onboardedPassengers,
+          totalBookedPassengers,
+          totalSeats: s.totalSeats,
+          gpsStatus: hasFreshLiveGps ? ('LIVE' as const) : ('LOCATION UNAVAILABLE' as const),
+          gpsSource: tel.gpsSource,
+          lat: hasFreshLiveGps ? tel.lat : null,
+          lng: hasFreshLiveGps ? tel.lng : null,
+          speedKmh: hasFreshLiveGps ? tel.speedKmh : 0,
+          lastGpsAt: tel.lastRealGpsAtMs ? new Date(tel.lastRealGpsAtMs).toISOString() : null,
+          etaMinutes: tel.etaMinutes,
+          etaIso: tel.etaIso,
+          progressPct: tel.progressPct,
+          distanceCoveredKm: tel.distanceCoveredKm,
+          totalDistanceKm: tel.totalDistanceKm,
+          earlyDeparture: Boolean(s.earlyDeparture),
+          earlyDepartureMinutes: s.earlyDepartureMinutes ?? 0,
+          earlyDepartureReason: s.earlyDepartureReason || '',
+          earlyDepartureBy: s.earlyDepartureBy || '',
+          waypoints: tel.waypoints,
+        };
+      });
   }
 }
 

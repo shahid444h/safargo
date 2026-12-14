@@ -7,7 +7,9 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "splash": {
-      "backgroundColor": "#0F766E"
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#0B172A"
     },
     "ios": {
       "supportsTablet": true,
@@ -22,7 +24,7 @@
         "INTERNET"
       ],
       "adaptiveIcon": {
-        "backgroundColor": "#0F766E",
+        "backgroundColor": "#0B172A",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"

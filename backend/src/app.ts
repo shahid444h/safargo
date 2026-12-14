@@ -174,7 +174,22 @@ export function createApp(
     role: AuthSession['role']
   ): AuthSession | null {
     const token = getBearerToken(req);
-    const session = store.getSession(token);
+    const state = store.getSessionState(token);
+    if (state.suspended) {
+      res.status(403).json({
+        code: 'ACCOUNT_SUSPENDED',
+        error: state.message,
+      });
+      return null;
+    }
+    if (state.rejected) {
+      res.status(403).json({
+        code: 'ACCOUNT_REJECTED',
+        error: state.message,
+      });
+      return null;
+    }
+    const session = state.session;
     if (!session || session.role !== role) {
       res.status(401).json({ error: `Authentication required (${role}).` });
       return null;
@@ -531,11 +546,17 @@ export function createApp(
   app.get('/api/auth/me', (req: Request, res: Response) => {
     try {
       const token = getBearerToken(req);
-      const session = store.getSession(token);
-      if (!session) {
+      const state = store.getSessionState(token);
+      if (state.suspended) {
+        return res.status(403).json({ code: 'ACCOUNT_SUSPENDED', error: state.message });
+      }
+      if (state.rejected) {
+        return res.status(403).json({ code: 'ACCOUNT_REJECTED', error: state.message });
+      }
+      if (!state.session) {
         return res.status(401).json({ error: 'Invalid or expired session.' });
       }
-      res.json(store.getAuthProfile(session));
+      res.json(store.getAuthProfile(state.session));
     } catch (err) {
       res.status(404).json({ error: (err as Error).message });
     }
@@ -1009,10 +1030,7 @@ export function createApp(
     store.autoCompleteElapsedTrips();
     const myBookings = store.bookings
       .filter((b) => b.userId === session.userId)
-      .map((b) => ({
-        ...store.ensureBookingQrTickets(b),
-        hasReview: store.reviews.some((r) => r.bookingId === b.id),
-      }));
+      .map((b) => store.enrichBookingForClient(b));
     const myReviews = store.reviews.filter((r) => r.userId === session.userId);
     res.json({
       syncVersion: store.syncVersion,
@@ -1029,7 +1047,11 @@ export function createApp(
     const rawToken =
       getBearerToken(req) ||
       (typeof req.query.token === 'string' ? req.query.token : undefined);
-    const session = store.getSession(rawToken);
+    const state = store.getSessionState(rawToken);
+    if (state.suspended) {
+      return res.status(403).json({ code: 'ACCOUNT_SUSPENDED', error: state.message });
+    }
+    const session = state.session;
     if (!session) {
       return res.status(401).json({ error: 'Authentication required to download ticket PDF.' });
     }
@@ -1413,6 +1435,19 @@ export function createApp(
     });
   });
 
+  app.post('/api/notifications/:id/read', (req: Request, res: Response) => {
+    const session = requireSession(req, res, 'passenger');
+    if (!session || !session.userId) return;
+    const notif = store.notifications.find(
+      (n) => n.id === paramStr(req.params.id) && n.userId === session.userId
+    );
+    if (notif) {
+      notif.read = true;
+      store.persist();
+    }
+    res.json({ ok: true });
+  });
+
   app.post('/api/notifications/read-all', (req: Request, res: Response) => {
     const session = requireSession(req, res, 'passenger');
     if (!session || !session.userId) return;
@@ -1454,7 +1489,7 @@ export function createApp(
   app.post('/api/notifications/abandoned-search', (req: Request, res: Response) => {
     const token = getBearerToken(req);
     const session = store.getSession(token);
-    const { origin, destination, date } = req.body ?? {};
+    const { origin, destination, date, searchId } = req.body ?? {};
     if (!destination) {
       return res.status(400).json({ error: 'destination is required.' });
     }
@@ -1463,6 +1498,7 @@ export function createApp(
       origin: origin ? String(origin) : undefined,
       destination: String(destination),
       date: date ? String(date) : undefined,
+      searchId: searchId ? String(searchId) : undefined,
     });
     res.json({ ...result, syncVersion: store.syncVersion });
   });
@@ -1492,10 +1528,7 @@ export function createApp(
     );
     const myBookings = store.bookings
       .filter((b) => b.userId === session.userId)
-      .map((b) => ({
-        ...store.ensureBookingQrTickets(b),
-        hasReview: store.reviews.some((r) => r.bookingId === b.id),
-      }));
+      .map((b) => store.enrichBookingForClient(b));
 
     res.json({
       syncVersion: store.syncVersion,
@@ -1665,12 +1698,15 @@ export function createApp(
     const paymentHistory = store.getOperatorPaymentHistory(op.id);
     const tripHistory = store.getOperatorTripHistory(op.id);
 
+    const liveTrips = store.getLiveTripsMonitor(op.id);
+
     res.json({
       operator: sanitizeOperator(op),
       routes: myRoutes,
       registeredBuses: myRegisteredBuses,
       seatTemplates: mySeatTemplates,
       schedules: mySchedules,
+      liveTrips,
       bookings: myBookings,
       settlement: mySettlements[0] ?? null,
       financialOverview,
@@ -1886,11 +1922,36 @@ export function createApp(
     }
   );
 
+  app.get('/api/operator/live-trips', (req: Request, res: Response) => {
+    const session = requireSession(req, res, 'operator');
+    if (!session || !session.operatorId) return;
+    res.json({
+      liveTrips: store.getLiveTripsMonitor(session.operatorId),
+      serverTimeMs: Date.now(),
+      syncVersion: store.syncVersion,
+    });
+  });
+
+  app.get('/api/admin/live-trips', (req: Request, res: Response) => {
+    const session = requireSession(req, res, 'admin');
+    if (!session) return;
+    res.json({
+      liveTrips: store.getLiveTripsMonitor(),
+      serverTimeMs: Date.now(),
+      syncVersion: store.syncVersion,
+    });
+  });
+
   app.post('/api/operator/schedules/:id/start-live', (req: Request, res: Response) => {
     const session = requireSession(req, res, 'operator');
     if (!session || !session.operatorId) return;
     try {
-      const schedule = store.startLiveTrip(paramStr(req.params.id), session.operatorId);
+      const { earlyDepartureReason, startedBy } = req.body ?? {};
+      const schedule = store.startLiveTrip(paramStr(req.params.id), session.operatorId, {
+        earlyDepartureReason:
+          typeof earlyDepartureReason === 'string' ? earlyDepartureReason : undefined,
+        startedBy: typeof startedBy === 'string' ? startedBy : session.email,
+      });
       res.json({ schedule, syncVersion: store.syncVersion });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });

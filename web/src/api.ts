@@ -98,7 +98,15 @@ async function req<T>(
     headers,
   });
   const data = await res.json();
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`) as Error & {
+      status?: number;
+      code?: string;
+    };
+    err.status = res.status;
+    err.code = data.code;
+    throw err;
+  }
   return data as T;
 }
 
@@ -120,7 +128,10 @@ export interface LiveBusTelemetry {
   headingDeg: number;
   speedKmh: number;
   accuracyMeters?: number;
-  gpsSource: 'live_device' | 'simulated';
+  gpsSource: 'live_device' | 'simulated' | 'unavailable';
+  lastRealGpsAtMs?: number | null;
+  driverName?: string;
+  driverPhone?: string;
   seq?: number;
   totalMovedMeters?: number;
   recentTrail?: GeoPoint[];
@@ -135,6 +146,12 @@ export interface LiveBusTelemetry {
   departureTime?: string;
   arrivalTime?: string;
   durationMinutes?: number;
+  lifecycleState?: string;
+  actualStartedAt?: string;
+  actualCompletedAt?: string;
+  earlyDeparture?: boolean;
+  earlyDepartureMinutes?: number;
+  earlyDepartureReason?: string;
   waypoints: GeoPoint[];
   updatedAtMs: number;
 }
@@ -623,10 +640,21 @@ export const webApi = {
       body: JSON.stringify(body),
     }),
 
-  startOperatorTrip: (scheduleId: string) =>
+  startOperatorTrip: (scheduleId: string, earlyDepartureReason?: string) =>
     req<{ schedule: any; syncVersion: number }>(`/operator/schedules/${scheduleId}/start-live`, {
       method: 'POST',
       token: getOperatorToken(),
+      body: JSON.stringify(earlyDepartureReason ? { earlyDepartureReason } : {}),
+    }),
+
+  getOperatorLiveTrips: () =>
+    req<{ liveTrips: any[]; serverTime: string }>('/operator/live-trips', {
+      token: getOperatorToken(),
+    }),
+
+  getAdminLiveTrips: () =>
+    req<{ liveTrips: any[]; serverTime: string }>('/admin/live-trips', {
+      token: getAdminToken(),
     }),
 
   completeOperatorTrip: (scheduleId: string) =>
@@ -1204,7 +1232,12 @@ export const webApi = {
     return res.blob();
   },
 
-  recordAbandonedSearch: (body: { origin?: string; destination: string; date?: string }) =>
+  recordAbandonedSearch: (body: {
+    origin?: string;
+    destination: string;
+    date?: string;
+    searchId?: string;
+  }) =>
     req<{ title?: string; body?: string; matchingTrips: any[]; notification: any }>(
       '/notifications/abandoned-search',
       {
@@ -1234,6 +1267,15 @@ export const webApi = {
       method: 'POST',
       token: getCustomerToken(),
     }),
+
+  markCustomerNotificationRead: (notificationId: string) =>
+    req<{ ok: boolean; notification: any }>(
+      `/notifications/${encodeURIComponent(notificationId)}/read`,
+      {
+        method: 'POST',
+        token: getCustomerToken(),
+      }
+    ),
 
   // Admin Catalog & Policy Management
   getAdminCatalog: () =>

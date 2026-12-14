@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Image,
   ImageBackground,
   KeyboardAvoidingView,
   Platform,
@@ -28,6 +29,7 @@ import { safargoApi } from '../services/api';
 import { COLORS } from '../theme';
 
 const COACH_HERO = require('../../assets/safargo-coach.jpg');
+const SAFARGO_LOGO = require('../../assets/icon.png');
 
 type AuthView =
   | 'welcome'
@@ -708,9 +710,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
             {/* Top Bar */}
             <View style={styles.welcomeTopBar}>
               <View style={styles.brandRow}>
-                <View style={styles.brandBadge}>
-                  <Ionicons name="bus" size={20} color="#FFFFFF" />
-                </View>
+                <Image
+                  source={SAFARGO_LOGO}
+                  style={{ width: 42, height: 42, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.25)' }}
+                />
                 <View>
                   <Text style={styles.brandNameLight}>SafarGo</Text>
                   <Text style={styles.brandTagLight}>
@@ -866,7 +869,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
       <TextInput
         style={styles.phoneTextInput}
         placeholder={country.samplePlaceholder}
-        placeholderTextColor="#94A3B8"
+        placeholderTextColor="#64748B"
         keyboardType="phone-pad"
         textContentType="telephoneNumber"
         value={value}
@@ -1007,7 +1010,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <TextInput
                       style={styles.textInput}
                       placeholder="name@example.com"
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor="#64748B"
                       keyboardType="email-address"
                       autoCapitalize="none"
                       autoCorrect={false}
@@ -1038,7 +1041,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <TextInput
                       style={styles.textInput}
                       placeholder="Enter your password"
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor="#64748B"
                       secureTextEntry={!showLoginPw}
                       value={loginPassword}
                       onChangeText={setLoginPassword}
@@ -1109,7 +1112,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <TextInput
                     style={styles.textInput}
                     placeholder="e.g. Abdullah Al-Mansoor"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor="#64748B"
                     autoCapitalize="words"
                     value={regName}
                     onChangeText={setRegName}
@@ -1141,7 +1144,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <TextInput
                     style={styles.textInput}
                     placeholder="you@example.com"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor="#64748B"
                     keyboardType="email-address"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -1165,7 +1168,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <TextInput
                     style={styles.textInput}
                     placeholder="Create a strong password"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor="#64748B"
                     secureTextEntry={!showRegPw}
                     value={regPassword}
                     onChangeText={setRegPassword}
@@ -1217,7 +1220,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <TextInput
                     style={styles.textInput}
                     placeholder="Re-enter your password"
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor="#64748B"
                     secureTextEntry={!showRegConfirmPw}
                     value={regConfirmPw}
                     onChangeText={setRegConfirmPw}
@@ -1560,7 +1563,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                         <TextInput
                           style={styles.textInput}
                           placeholder="name@example.com"
-                          placeholderTextColor="#94A3B8"
+                          placeholderTextColor="#64748B"
                           keyboardType="email-address"
                           autoCapitalize="none"
                           value={forgotInput}
@@ -1645,7 +1648,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <TextInput
                         style={styles.textInput}
                         placeholder="At least 8 chars (letter + number)"
-                        placeholderTextColor="#94A3B8"
+                        placeholderTextColor="#64748B"
                         secureTextEntry={!showResetPw}
                         value={resetNewPw}
                         onChangeText={setResetNewPw}
@@ -1667,7 +1670,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <TextInput
                         style={styles.textInput}
                         placeholder="Re-enter new password"
-                        placeholderTextColor="#94A3B8"
+                        placeholderTextColor="#64748B"
                         secureTextEntry={!showResetPw}
                         value={resetConfirmPw}
                         onChangeText={setResetConfirmPw}

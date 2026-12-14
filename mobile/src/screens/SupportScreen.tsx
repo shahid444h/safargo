@@ -120,12 +120,14 @@ export const SupportScreen: React.FC = () => {
           value={subject}
           onChangeText={setSubject}
           placeholder="Subject (e.g. Refund status, Seat change)"
+          placeholderTextColor="#64748B"
         />
         <TextInput
           style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
           value={message}
           onChangeText={setMessage}
           placeholder="Describe how we can help..."
+          placeholderTextColor="#64748B"
           multiline
         />
         <TouchableOpacity style={styles.submitBtn} onPress={handleSubmitTicket}>

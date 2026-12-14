@@ -392,11 +392,40 @@ export const safargoApi = {
       passengers: any[];
     }>(`/operator/schedules/${encodeURIComponent(scheduleId)}/manifest`),
 
-  startOperatorTrip: (scheduleId: string) =>
+  startOperatorTrip: (scheduleId: string, options?: { earlyDepartureReason?: string }) =>
     request<{ schedule: Schedule; syncVersion: number }>(
       `/operator/schedules/${encodeURIComponent(scheduleId)}/start-live`,
-      { method: 'POST' }
+      {
+        method: 'POST',
+        body: JSON.stringify(options || {}),
+      }
     ),
+
+  getOperatorLiveTrips: () =>
+    request<{
+      liveTrips: {
+        scheduleId: string;
+        operatorId: string;
+        operatorName: string;
+        busNumber: string;
+        busName: string;
+        driverName?: string;
+        driverPhone?: string;
+        origin: string;
+        destination: string;
+        scheduledDeparture: string;
+        actualStartedAt?: string;
+        earlyDeparture: boolean;
+        earlyDepartureMinutes: number;
+        earlyDepartureReason?: string;
+        onboardedCount: number;
+        totalBookedCount: number;
+        gpsStatus: 'LIVE' | 'LOCATION_UNAVAILABLE';
+        lastRealGpsAtMs?: number | null;
+        telemetry: LiveBusTelemetry;
+      }[];
+      serverTime: string;
+    }>('/operator/live-trips'),
 
   completeOperatorTrip: (scheduleId: string) =>
     request<{ schedule: Schedule; updatedBookings: number; syncVersion: number }>(
@@ -470,6 +499,7 @@ export const safargoApi = {
     origin?: string;
     destination: string;
     date?: string;
+    searchId?: string;
   }) =>
     request<{
       title?: string;
@@ -525,6 +555,12 @@ export const safargoApi = {
 
   markNotificationsRead: () =>
     request<{ ok: boolean }>('/notifications/read-all', { method: 'POST' }),
+
+  markNotificationRead: (notificationId: string) =>
+    request<{ ok: boolean; notification: NotificationItem }>(
+      `/notifications/${encodeURIComponent(notificationId)}/read`,
+      { method: 'POST' }
+    ),
 
   getTickets: () => request<{ tickets: SupportTicket[] }>('/support/tickets'),
 

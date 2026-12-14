@@ -55,7 +55,7 @@ export const CheckoutModal: React.FC<Props> = ({
   onCancelHold,
   onSuccess,
 }) => {
-  const { sessionId, loyalty, promos, t, refreshSync, setActiveHold } = useApp();
+  const { sessionId, loyalty, promos, t, refreshSync, setActiveHold, markSearchBooked } = useApp();
 
   const [name, setName] = useState(loyalty?.name || '');
   const [phone, setPhone] = useState(loyalty?.phone || '');
@@ -261,6 +261,12 @@ export const CheckoutModal: React.FC<Props> = ({
       if (!confirmed) throw new Error('Booking confirmation was not returned.');
 
       setActiveHold(null);
+      markSearchBooked(
+        undefined,
+        outboundSchedule.origin,
+        outboundSchedule.destination,
+        outboundSchedule.departureTime?.slice(0, 10)
+      );
       await refreshSync();
       triggerLocalPush(
         `Ticket Confirmed • ${confirmed.pnr}`,
@@ -328,12 +334,14 @@ export const CheckoutModal: React.FC<Props> = ({
                 value={name}
                 onChangeText={setName}
                 placeholder={t.fullName}
+                placeholderTextColor="#64748B"
               />
               <TextInput
                 style={styles.input}
                 value={phone}
                 onChangeText={setPhone}
                 placeholder="+91 98765 43210"
+                placeholderTextColor="#64748B"
                 keyboardType="phone-pad"
               />
               <TextInput
@@ -341,6 +349,7 @@ export const CheckoutModal: React.FC<Props> = ({
                 value={email}
                 onChangeText={setEmail}
                 placeholder={t.email}
+                placeholderTextColor="#64748B"
                 keyboardType="email-address"
               />
 
@@ -362,6 +371,7 @@ export const CheckoutModal: React.FC<Props> = ({
                         )
                       }
                       placeholder={`Passenger ${index + 1} name *`}
+                      placeholderTextColor="#64748B"
                     />
                     <TextInput
                       style={[styles.input, { width: 54, marginBottom: 0, textAlign: 'center' }]}
@@ -372,6 +382,7 @@ export const CheckoutModal: React.FC<Props> = ({
                         )
                       }
                       placeholder="Age"
+                      placeholderTextColor="#64748B"
                       keyboardType="number-pad"
                       maxLength={3}
                     />
@@ -400,6 +411,7 @@ export const CheckoutModal: React.FC<Props> = ({
                         )
                       }
                       placeholder="Passenger Email *"
+                      placeholderTextColor="#64748B"
                       keyboardType="email-address"
                       autoCapitalize="none"
                     />
@@ -412,6 +424,7 @@ export const CheckoutModal: React.FC<Props> = ({
                         )
                       }
                       placeholder="Mobile Number *"
+                      placeholderTextColor="#64748B"
                       keyboardType="phone-pad"
                     />
                   </View>
@@ -434,6 +447,7 @@ export const CheckoutModal: React.FC<Props> = ({
                     }
                   }}
                   placeholder="Try SAFAR15 or ROUNDTRIP20"
+                  placeholderTextColor="#64748B"
                   autoCapitalize="characters"
                 />
                 {appliedPromo && promoDiscount > 0 ? (
@@ -478,6 +492,7 @@ export const CheckoutModal: React.FC<Props> = ({
                 value={nationality}
                 onChangeText={setNationality}
                 placeholder="Nationality (e.g. Indian)"
+                placeholderTextColor="#64748B"
               />
 
               <Text style={styles.pointsSub}>

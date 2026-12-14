@@ -61,6 +61,7 @@ type OpSection =
   | 'buses'
   | 'routes'
   | 'schedules'
+  | 'live-trips'
   | 'bookings'
   | 'settlements'
   | 'reviews'
@@ -143,6 +144,10 @@ export const OperatorDashboard: React.FC = () => {
   const [financialOverview, setFinancialOverview] = useState<any | null>(null);
   const [paymentHistory, setPaymentHistory] = useState<any[]>([]);
   const [tripHistoryData, setTripHistoryData] = useState<{ counts: any; trips: any[] } | null>(null);
+  const [liveTripsMonitor, setLiveTripsMonitor] = useState<any[]>([]);
+  const [earlyModalTrip, setEarlyModalTrip] = useState<any | null>(null);
+  const [earlyReasonText, setEarlyReasonText] = useState('');
+  const [earlySubmitting, setEarlySubmitting] = useState(false);
   const [payFrom, setPayFrom] = useState('');
   const [payTo, setPayTo] = useState('');
   const [payScheduleId, setPayScheduleId] = useState('all');
@@ -246,7 +251,21 @@ export const OperatorDashboard: React.FC = () => {
       if (data.schedules?.length && !manifestScheduleId) {
         setManifestScheduleId(data.schedules[0].id);
       }
-    } catch {
+      webApi
+        .getOperatorLiveTrips()
+        .then((lt) => setLiveTripsMonitor(lt.liveTrips || []))
+        .catch(() => {});
+    } catch (err) {
+      const apiErr = err as Error & { status?: number; code?: string };
+      if (
+        apiErr?.code === 'ACCOUNT_SUSPENDED' ||
+        (apiErr?.status === 403 && /suspend/i.test(apiErr?.message || ''))
+      ) {
+        setNotice(
+          apiErr.message ||
+            'Account Suspended. Your account has been suspended. Please contact the administrator for assistance.'
+        );
+      }
       setOperatorToken(null);
       setTokenState(null);
       setOperator(null);
@@ -258,6 +277,44 @@ export const OperatorDashboard: React.FC = () => {
   useEffect(() => {
     loadMyAccount();
   }, [loadMyAccount, token]);
+
+  useEffect(() => {
+    if (!token || section !== 'live-trips') return;
+    const refreshLive = () => {
+      webApi
+        .getOperatorLiveTrips()
+        .then((res) => setLiveTripsMonitor(res.liveTrips || []))
+        .catch(() => {});
+    };
+    refreshLive();
+    const id = window.setInterval(refreshLive, 5000);
+    return () => window.clearInterval(id);
+  }, [token, section]);
+
+  const executeStartLiveTrip = async (s: any, reason?: string) => {
+    setEarlySubmitting(true);
+    try {
+      await webApi.startOperatorTrip(s.id, reason);
+      setEarlyModalTrip(null);
+      setEarlyReasonText('');
+      showToast(`Live Trip started for ${s.busNumber}! Passengers & Admin notified.`);
+      await loadMyAccount();
+    } catch (err) {
+      showToast((err as Error).message || 'Could not start live trip.');
+    } finally {
+      setEarlySubmitting(false);
+    }
+  };
+
+  const handleRequestStartLive = (s: any) => {
+    const depMs = new Date(s.departureTime).getTime();
+    if (Number.isFinite(depMs) && Date.now() < depMs) {
+      setEarlyReasonText('');
+      setEarlyModalTrip(s);
+      return;
+    }
+    executeStartLiveTrip(s);
+  };
 
   useEffect(() => {
     if (!manifestScheduleId || section !== 'bookings') return;
@@ -461,7 +518,11 @@ export const OperatorDashboard: React.FC = () => {
         <div className="auth-card" style={{ maxWidth: 680 }}>
           <div className="toolbar-line">
             <div className="brand-wrap" style={{ borderBottom: 'none', paddingBottom: 0 }}>
-              <div className="logo-mark">{operator.code}</div>
+              <img
+              src="/safargo-logo.png"
+              alt="SafarGo"
+              style={{ width: 38, height: 38, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
+            />
               <div>
                 <h2 style={{ margin: 0 }}>{operator.name}</h2>
                 <span className="muted">
@@ -624,6 +685,12 @@ export const OperatorDashboard: React.FC = () => {
           icon: <Bus size={17} />,
           badge: schedules.length || undefined,
         },
+        {
+          id: 'live-trips',
+          label: '5. Live Trips',
+          icon: <Navigation size={17} />,
+          badge: liveTripsMonitor.length || undefined,
+        },
       ],
     },
     {
@@ -748,7 +815,11 @@ export const OperatorDashboard: React.FC = () => {
       >
         <div className="sidebar-head">
           <div className="brand-wrap">
-            <div className="logo-mark">{operator.code}</div>
+            <img
+              src="/safargo-logo.png"
+              alt="SafarGo"
+              style={{ width: 38, height: 38, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
+            />
             {!sidebarCollapsed && (
               <div style={{ minWidth: 0 }}>
                 <h1>{operator.name}</h1>
@@ -2173,6 +2244,10 @@ export const OperatorDashboard: React.FC = () => {
                     <tbody>
                       {filteredTrips.map((s) => {
                         const isDraft = s.tripStatus === 'draft';
+                        const isCompleted =
+                          s.lifecycleState === 'completed' ||
+                          s.status === 'completed' ||
+                          s.tripStatus === 'completed';
                         const seatPrices = s.seatPricing ? Object.values(s.seatPricing) as number[] : [];
                         const priceMin = seatPrices.length ? Math.min(...seatPrices) : s.price;
                         const priceMax = seatPrices.length ? Math.max(...seatPrices) : s.price;
@@ -2195,7 +2270,7 @@ export const OperatorDashboard: React.FC = () => {
                                   className={`pill ${
                                     s.status === 'cancelled' || s.tripStatus === 'cancelled'
                                       ? 'red'
-                                      : s.lifecycleState === 'completed' || s.status === 'completed'
+                                      : isCompleted
                                       ? 'navy'
                                       : s.lifecycleState === 'in_progress' || s.status === 'departed'
                                       ? 'teal'
@@ -2206,7 +2281,7 @@ export const OperatorDashboard: React.FC = () => {
                                 >
                                   {s.status === 'cancelled' || s.tripStatus === 'cancelled'
                                     ? 'CANCELLED'
-                                    : s.lifecycleState === 'completed' || s.status === 'completed'
+                                    : isCompleted
                                     ? 'COMPLETED'
                                     : s.lifecycleState === 'in_progress' || s.status === 'departed'
                                     ? 'LIVE TRIP'
@@ -2221,6 +2296,11 @@ export const OperatorDashboard: React.FC = () => {
                               {s.stops?.length > 0 && (
                                 <div className="muted" style={{ fontSize: 11 }}>
                                   {s.stops.length} stop(s)
+                                </div>
+                              )}
+                              {s.earlyDeparture && (
+                                <div style={{ fontSize: 11, color: '#B45309', fontWeight: 700, marginTop: 2 }}>
+                                  Early Departure ({s.earlyDepartureMinutes ?? 0}m early): {s.earlyDepartureReason}
                                 </div>
                               )}
                             </td>
@@ -2251,63 +2331,79 @@ export const OperatorDashboard: React.FC = () => {
                               })()}
                             </td>
                             <td>
-                              <div className="inline-edit">
-                                <input
-                                  type="number"
-                                  style={{ width: 82 }}
-                                  placeholder={String(s.price)}
-                                  value={priceDrafts[s.id] ?? ''}
-                                  onChange={(e) =>
-                                    setPriceDrafts({
-                                      ...priceDrafts,
-                                      [s.id]: e.target.value,
-                                    })
-                                  }
-                                />
-                                <button
-                                  onClick={async () => {
-                                    const val = Number(priceDrafts[s.id] || s.price);
-                                    await webApi.updatePrice(s.id, val);
-                                    showToast(
-                                      `Updated base fare for ${s.busNumber} to ${currency} ${val}.`
-                                    );
-                                    loadMyAccount();
-                                  }}
-                                >
-                                  Save
-                                </button>
-                              </div>
+                              {isCompleted ? (
+                                <span className="muted">{currency} {s.price} (Locked)</span>
+                              ) : (
+                                <div className="inline-edit">
+                                  <input
+                                    type="number"
+                                    style={{ width: 82 }}
+                                    placeholder={String(s.price)}
+                                    value={priceDrafts[s.id] ?? ''}
+                                    onChange={(e) =>
+                                      setPriceDrafts({
+                                        ...priceDrafts,
+                                        [s.id]: e.target.value,
+                                      })
+                                    }
+                                  />
+                                  <button
+                                    onClick={async () => {
+                                      try {
+                                        const val = Number(priceDrafts[s.id] || s.price);
+                                        await webApi.updatePrice(s.id, val);
+                                        showToast(
+                                          `Updated base fare for ${s.busNumber} to ${currency} ${val}.`
+                                        );
+                                        loadMyAccount();
+                                      } catch (err) {
+                                        showToast((err as Error).message);
+                                      }
+                                    }}
+                                  >
+                                    Save
+                                  </button>
+                                </div>
+                              )}
                             </td>
                             <td>
-                              <div className="inline-edit">
-                                <input
-                                  placeholder="e.g. 1A,1B"
-                                  style={{ width: 100 }}
-                                  value={
-                                    seatBlockDraft[s.id] ??
-                                    (s.blockedSeats ? s.blockedSeats.join(',') : '')
-                                  }
-                                  onChange={(e) =>
-                                    setSeatBlockDraft({
-                                      ...seatBlockDraft,
-                                      [s.id]: e.target.value,
-                                    })
-                                  }
-                                />
-                                <button
-                                  onClick={async () => {
-                                    const list = (seatBlockDraft[s.id] || '')
-                                      .split(',')
-                                      .map((x) => x.trim().toUpperCase())
-                                      .filter(Boolean);
-                                    await webApi.updateSeats(s.id, list);
-                                    showToast(`Updated blocked seats for ${s.busNumber}.`);
-                                    loadMyAccount();
-                                  }}
-                                >
-                                  Apply
-                                </button>
-                              </div>
+                              {isCompleted ? (
+                                <span className="muted">Locked</span>
+                              ) : (
+                                <div className="inline-edit">
+                                  <input
+                                    placeholder="e.g. 1A,1B"
+                                    style={{ width: 100 }}
+                                    value={
+                                      seatBlockDraft[s.id] ??
+                                      (s.blockedSeats ? s.blockedSeats.join(',') : '')
+                                    }
+                                    onChange={(e) =>
+                                      setSeatBlockDraft({
+                                        ...seatBlockDraft,
+                                        [s.id]: e.target.value,
+                                      })
+                                    }
+                                  />
+                                  <button
+                                    onClick={async () => {
+                                      try {
+                                        const list = (seatBlockDraft[s.id] || '')
+                                          .split(',')
+                                          .map((x) => x.trim().toUpperCase())
+                                          .filter(Boolean);
+                                        await webApi.updateSeats(s.id, list);
+                                        showToast(`Updated blocked seats for ${s.busNumber}.`);
+                                        loadMyAccount();
+                                      } catch (err) {
+                                        showToast((err as Error).message);
+                                      }
+                                    }}
+                                  >
+                                    Apply
+                                  </button>
+                                </div>
+                              )}
                             </td>
                             <td className="action-cell">
                               <button
@@ -2324,22 +2420,26 @@ export const OperatorDashboard: React.FC = () => {
                               >
                                 <Eye size={12} /> Trip Details
                               </button>
-                              <button
-                                className="btn-primary"
-                                style={{ padding: '6px 10px', fontSize: 11.5 }}
-                                onClick={() => setSeatManagerTrip(s)}
-                              >
-                                Seats &amp; Pricing
-                              </button>
-                              <button
-                                className="btn-outline"
-                                onClick={() => {
-                                  setEditingTrip(s);
-                                  setWizardOpen(true);
-                                }}
-                              >
-                                <Edit3 size={12} /> Edit
-                              </button>
+                              {!isCompleted && (
+                                <>
+                                  <button
+                                    className="btn-primary"
+                                    style={{ padding: '6px 10px', fontSize: 11.5 }}
+                                    onClick={() => setSeatManagerTrip(s)}
+                                  >
+                                    Seats &amp; Pricing
+                                  </button>
+                                  <button
+                                    className="btn-outline"
+                                    onClick={() => {
+                                      setEditingTrip(s);
+                                      setWizardOpen(true);
+                                    }}
+                                  >
+                                    <Edit3 size={12} /> Edit
+                                  </button>
+                                </>
+                              )}
                               <button
                                 className="btn-outline"
                                 onClick={() => {
@@ -2349,86 +2449,78 @@ export const OperatorDashboard: React.FC = () => {
                               >
                                 <ClipboardList size={12} /> Check-In / Manifest
                               </button>
-                              <button
-                                type="button"
-                                className="btn-sm green"
-                                disabled={publishingTripId === s.id}
-                                onClick={async () => {
-                                  setPublishingTripId(s.id);
-                                  try {
-                                    await webApi.updateSchedule(s.id, {
-                                      tripStatus: 'published',
-                                      status: 'scheduled',
-                                    });
-                                    const isPast = new Date(s.departureTime).getTime() <= Date.now();
-                                    showToast(
-                                      isPast
-                                        ? `Trip ${s.busNumber} marked Published! Note: its departure (${new Date(s.departureTime).toLocaleString()}) is in the past — click Edit if you want a future date in customer search.`
-                                        : `Published trip ${s.busNumber} live to SafarGo Customer App!`
-                                    );
-                                    await loadMyAccount();
-                                  } catch (err) {
-                                    showToast((err as Error).message || 'Failed to publish trip.');
-                                  } finally {
-                                    setPublishingTripId(null);
-                                  }
-                                }}
-                              >
-                                {publishingTripId === s.id
-                                  ? 'Publishing...'
-                                  : isDraft || s.status === 'cancelled'
-                                  ? 'Publish'
-                                  : 'Publish Live'}
-                              </button>
-                               {!isDraft &&
-                                 s.status !== 'cancelled' &&
-                                 s.tripStatus !== 'cancelled' &&
-                                 s.lifecycleState !== 'completed' &&
-                                 s.status !== 'completed' && (
-                                   <>
-                                     {s.lifecycleState !== 'in_progress' && s.status !== 'departed' && (
-                                       <button
-                                         type="button"
-                                         className="btn-sm"
-                                         style={{ background: '#0F766E', color: '#fff', border: 'none' }}
-                                         onClick={async () => {
-                                           try {
-                                             await webApi.startOperatorTrip(s.id);
-                                             showToast(`Live Trip started for ${s.busNumber}! Passengers notified.`);
-                                             await loadMyAccount();
-                                           } catch (err) {
-                                             showToast((err as Error).message || 'Could not start live trip.');
-                                           }
-                                         }}
-                                       >
-                                         Live Trip
-                                       </button>
-                                     )}
-                                     <button
-                                       type="button"
-                                       className="btn-sm"
-                                       style={{ background: '#1E293B', color: '#fff', border: 'none' }}
-                                       onClick={async () => {
-                                         try {
-                                           const res = await webApi.completeOperatorTrip(s.id);
-                                           showToast(
-                                             `Trip ${s.busNumber} marked Completed! Updated ${res.updatedBookings} booking(s) & prompted passengers to review.`
-                                           );
-                                           await loadMyAccount();
-                                         } catch (err) {
-                                           showToast((err as Error).message || 'Could not complete trip.');
-                                         }
-                                       }}
-                                     >
-                                       Trip Completed
-                                     </button>
-                                   </>
-                                 )}
-                               {!isDraft &&
-                                 s.status !== 'cancelled' &&
-                                 s.tripStatus !== 'cancelled' &&
-                                 s.lifecycleState !== 'completed' &&
-                                 s.status !== 'completed' && (
+                              {!isCompleted && (
+                                <button
+                                  type="button"
+                                  className="btn-sm green"
+                                  disabled={publishingTripId === s.id}
+                                  onClick={async () => {
+                                    setPublishingTripId(s.id);
+                                    try {
+                                      await webApi.updateSchedule(s.id, {
+                                        tripStatus: 'published',
+                                        status: 'scheduled',
+                                      });
+                                      const isPast = new Date(s.departureTime).getTime() <= Date.now();
+                                      showToast(
+                                        isPast
+                                          ? `Trip ${s.busNumber} marked Published! Note: its departure (${new Date(s.departureTime).toLocaleString()}) is in the past — click Edit if you want a future date in customer search.`
+                                          : `Published trip ${s.busNumber} live to SafarGo Customer App!`
+                                      );
+                                      await loadMyAccount();
+                                    } catch (err) {
+                                      showToast((err as Error).message || 'Failed to publish trip.');
+                                    } finally {
+                                      setPublishingTripId(null);
+                                    }
+                                  }}
+                                >
+                                  {publishingTripId === s.id
+                                    ? 'Publishing...'
+                                    : isDraft || s.status === 'cancelled'
+                                    ? 'Publish'
+                                    : 'Publish Live'}
+                                </button>
+                              )}
+                              {!isDraft &&
+                                s.status !== 'cancelled' &&
+                                s.tripStatus !== 'cancelled' &&
+                                !isCompleted && (
+                                  <>
+                                    {s.lifecycleState !== 'in_progress' && s.status !== 'departed' && (
+                                      <button
+                                        type="button"
+                                        className="btn-sm"
+                                        style={{ background: '#0F766E', color: '#fff', border: 'none' }}
+                                        onClick={() => handleRequestStartLive(s)}
+                                      >
+                                        Live Trip
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      className="btn-sm"
+                                      style={{ background: '#1E293B', color: '#fff', border: 'none' }}
+                                      onClick={async () => {
+                                        try {
+                                          const res = await webApi.completeOperatorTrip(s.id);
+                                          showToast(
+                                            `Trip ${s.busNumber} marked Completed! Updated ${res.updatedBookings} booking(s) & prompted passengers to review.`
+                                          );
+                                          await loadMyAccount();
+                                        } catch (err) {
+                                          showToast((err as Error).message || 'Could not complete trip.');
+                                        }
+                                      }}
+                                    >
+                                      Trip Completed
+                                    </button>
+                                  </>
+                                )}
+                              {!isDraft &&
+                                s.status !== 'cancelled' &&
+                                s.tripStatus !== 'cancelled' &&
+                                !isCompleted && (
                                 <button
                                   type="button"
                                   className="btn-outline"
@@ -2444,8 +2536,7 @@ export const OperatorDashboard: React.FC = () => {
                               )}
                               {s.status !== 'cancelled' &&
                                 s.tripStatus !== 'cancelled' &&
-                                s.lifecycleState !== 'completed' &&
-                                s.status !== 'completed' && (
+                                !isCompleted && (
                                 <button
                                   className="btn-sm red"
                                   onClick={() => {
@@ -2462,6 +2553,153 @@ export const OperatorDashboard: React.FC = () => {
                       })}
                     </tbody>
                   </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* LIVE TRIPS MONITORING SECTION (Operator's own active departures) */}
+            {section === 'live-trips' && (
+              <div className="dash-stack">
+                <div className="card">
+                  <div className="toolbar">
+                    <div>
+                      <h3>Active Live Trips Monitoring ({liveTripsMonitor.length})</h3>
+                      <p className="muted">
+                        Real-time view of trips currently LIVE. Completed trips are automatically removed.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() =>
+                        webApi
+                          .getOperatorLiveTrips()
+                          .then((res) => setLiveTripsMonitor(res.liveTrips || []))
+                          .catch(() => {})
+                      }
+                    >
+                      <RefreshCw size={14} /> Refresh Live Feed
+                    </button>
+                  </div>
+
+                  {liveTripsMonitor.length === 0 ? (
+                    <div className="empty-box">
+                      <Bus size={24} color="#64748B" />
+                      <div>
+                        <strong>No Active Live Trips</strong>
+                        <p className="muted">
+                          Click &ldquo;Live Trip&rdquo; on a scheduled departure in 4. My Trips to begin live operations.
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="table-wrap">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Trip &amp; Vehicle</th>
+                            <th>Route &amp; Driver</th>
+                            <th>Departure (Sched / Actual)</th>
+                            <th>Passengers</th>
+                            <th>GPS Signal</th>
+                            <th>Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {liveTripsMonitor.map((lt) => (
+                            <tr key={lt.scheduleId}>
+                              <td>
+                                <strong>{lt.busNumber}</strong>
+                                <div className="muted">{lt.busName}</div>
+                                <code style={{ fontSize: 11 }}>{lt.scheduleId}</code>
+                              </td>
+                              <td>
+                                <strong>
+                                  {lt.origin} → {lt.destination}
+                                </strong>
+                                <div className="muted">
+                                  Driver: {lt.driverName || 'Assigned Crew'}
+                                  {lt.driverPhone ? ` (${lt.driverPhone})` : ''}
+                                </div>
+                              </td>
+                              <td>
+                                <div>Sched: {new Date(lt.scheduledDeparture).toLocaleString()}</div>
+                                {lt.actualStartedAt && (
+                                  <div className="muted">
+                                    Actual: {new Date(lt.actualStartedAt).toLocaleString()}
+                                  </div>
+                                )}
+                                {lt.earlyDeparture && (
+                                  <div style={{ marginTop: 4 }}>
+                                    <span className="pill amber">
+                                      Early ({lt.earlyDepartureMinutes}m early)
+                                    </span>
+                                    <div style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
+                                      Reason: {lt.earlyDepartureReason}
+                                    </div>
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                <strong>
+                                  {lt.onboardedCount}/{lt.totalBookedCount}
+                                </strong>{' '}
+                                onboarded
+                              </td>
+                              <td>
+                                <span
+                                  className={`pill ${lt.gpsStatus === 'LIVE' ? 'green' : 'amber'}`}
+                                >
+                                  {lt.gpsStatus === 'LIVE' ? 'LIVE GPS' : 'LOCATION UNAVAILABLE'}
+                                </span>
+                                {lt.lastRealGpsAtMs && (
+                                  <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
+                                    Updated: {new Date(lt.lastRealGpsAtMs).toLocaleTimeString()}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="action-cell">
+                                <button
+                                  type="button"
+                                  className="btn-outline"
+                                  onClick={() => setRadarScheduleId(lt.scheduleId)}
+                                >
+                                  Focus Map
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn-sm"
+                                  style={{ background: '#1E293B', color: '#fff', border: 'none' }}
+                                  onClick={async () => {
+                                    try {
+                                      const res = await webApi.completeOperatorTrip(lt.scheduleId);
+                                      showToast(
+                                        `Trip ${lt.busNumber} marked Completed (${res.updatedBookings} booking(s) updated).`
+                                      );
+                                      await loadMyAccount();
+                                    } catch (err) {
+                                      showToast((err as Error).message);
+                                    }
+                                  }}
+                                >
+                                  Trip Completed
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {liveTripsMonitor.length > 0 && (
+                  <div className="card">
+                    <LiveFleetMap
+                      filterOperatorId={operator?.id}
+                      selectedScheduleId={radarScheduleId || liveTripsMonitor[0]?.scheduleId}
+                    />
                   </div>
                 )}
               </div>
@@ -4174,6 +4412,53 @@ export const OperatorDashboard: React.FC = () => {
                 <div className="muted">{a.details}</div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Mandatory Early Trip Departure Reason Confirmation Modal */}
+      {earlyModalTrip && (
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!earlySubmitting) setEarlyModalTrip(null);
+          }}
+        >
+          <div className="modal-panel" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ marginTop: 0 }}>Early Trip Departure</h3>
+            <p className="muted" style={{ marginTop: 4 }}>
+              You are starting trip <strong>{earlyModalTrip.busNumber}</strong> ({earlyModalTrip.origin} →{' '}
+              {earlyModalTrip.destination}) before its scheduled departure time (
+              {new Date(earlyModalTrip.departureTime).toLocaleString()}). Please provide a reason.
+            </p>
+            <label className="mini-label" style={{ display: 'block', marginTop: 10 }}>
+              Reason for Early Departure *
+            </label>
+            <textarea
+              rows={3}
+              placeholder="Enter reason for early departure"
+              value={earlyReasonText}
+              onChange={(e) => setEarlyReasonText(e.target.value)}
+              style={{ width: '100%', marginTop: 6 }}
+            />
+            <div className="action-cell" style={{ justifyContent: 'flex-end', marginTop: 14 }}>
+              <button
+                type="button"
+                className="btn-outline"
+                disabled={earlySubmitting}
+                onClick={() => setEarlyModalTrip(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-primary"
+                disabled={earlySubmitting || !earlyReasonText.trim()}
+                onClick={() => executeStartLiveTrip(earlyModalTrip, earlyReasonText.trim())}
+              >
+                {earlySubmitting ? 'Starting Trip...' : 'Confirm and Start Trip'}
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -8,6 +8,7 @@ import {
   Megaphone,
   Menu,
   MessageSquareWarning,
+  Navigation,
   Receipt,
   RefreshCw,
   Settings,
@@ -22,6 +23,7 @@ import { LiveFleetMap } from './LiveFleetMap';
 
 type AdminSection =
   | 'overview'
+  | 'live-trips'
   | 'operators'
   | 'locations'
   | 'catalog'
@@ -66,6 +68,8 @@ export const AdminDashboard: React.FC = () => {
   const [platformCfg, setPlatformCfg] = useState<any | null>(null);
   const [ledgerAdj, setLedgerAdj] = useState({ operatorId: '', amount: '', description: '' });
   const [tripLifecycleFilter, setTripLifecycleFilter] = useState<string>('ALL');
+  const [liveTripsMonitor, setLiveTripsMonitor] = useState<any[]>([]);
+  const [liveMapScheduleId, setLiveMapScheduleId] = useState<string>('');
   const [report, setReport] = useState<any | null>(null);
   const [replyDraft, setReplyDraft] = useState<Record<string, string>>({});
   const [pushForm, setPushForm] = useState({
@@ -206,6 +210,10 @@ export const AdminDashboard: React.FC = () => {
       setFinOverview(finR);
       setSettlementsList(stlR.settlements || []);
       setAccDirectory(accR);
+      webApi
+        .getAdminLiveTrips()
+        .then((lt) => setLiveTripsMonitor(lt.liveTrips || []))
+        .catch(() => {});
     } catch {
       setAdminToken(null);
       setTokenState(null);
@@ -215,6 +223,19 @@ export const AdminDashboard: React.FC = () => {
   useEffect(() => {
     loadAll();
   }, [loadAll, token]);
+
+  useEffect(() => {
+    if (!token || section !== 'live-trips') return;
+    const poll = () => {
+      webApi
+        .getAdminLiveTrips()
+        .then((res) => setLiveTripsMonitor(res.liveTrips || []))
+        .catch(() => {});
+    };
+    poll();
+    const id = window.setInterval(poll, 5000);
+    return () => window.clearInterval(id);
+  }, [token, section]);
 
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -234,7 +255,11 @@ export const AdminDashboard: React.FC = () => {
       <div className="auth-screen">
         <div className="auth-card">
           <div className="brand-wrap" style={{ borderBottomColor: '#E2E8F0' }}>
-            <div className="logo-mark">SG</div>
+            <img
+              src="/safargo-logo.png"
+              alt="SafarGo"
+              style={{ width: 38, height: 38, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
+            />
             <div>
               <h1 style={{ color: '#0F172A' }}>SafarGo Admin Control Tower</h1>
               <span style={{ color: '#64748B' }}>
@@ -286,6 +311,12 @@ export const AdminDashboard: React.FC = () => {
     badge?: number;
   }[] = [
     { id: 'overview', label: 'Command Overview', icon: <LayoutDashboard size={16} /> },
+    {
+      id: 'live-trips',
+      label: 'Live Trips Monitor',
+      icon: <Navigation size={16} />,
+      badge: liveTripsMonitor.length || undefined,
+    },
     {
       id: 'operators',
       label: 'Accounts & KYC Control',
@@ -341,7 +372,11 @@ export const AdminDashboard: React.FC = () => {
       )}
       <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
         <div className="brand-wrap">
-          <div className="logo-mark">SG</div>
+          <img
+            src="/safargo-logo.png"
+            alt="SafarGo"
+            style={{ width: 38, height: 38, borderRadius: 10, objectFit: 'cover', flexShrink: 0 }}
+          />
           <div>
             <h1>SafarGo</h1>
             <span>Admin Control Tower</span>
@@ -2198,6 +2233,139 @@ export const AdminDashboard: React.FC = () => {
                     </table>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {section === 'live-trips' && (
+              <div className="dash-stack">
+                <div className="card">
+                  <div className="toolbar">
+                    <div>
+                      <h3>Platform-Wide Live Trips Monitor ({liveTripsMonitor.length})</h3>
+                      <p className="muted">
+                        Tracks every currently active LIVE bus across all operators with early departure audit details and real GPS status. Completed trips disappear automatically.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-outline"
+                      onClick={() =>
+                        webApi
+                          .getAdminLiveTrips()
+                          .then((res) => setLiveTripsMonitor(res.liveTrips || []))
+                          .catch(() => {})
+                      }
+                    >
+                      <RefreshCw size={14} /> Refresh Live Trips
+                    </button>
+                  </div>
+
+                  {liveTripsMonitor.length === 0 ? (
+                    <div className="empty-box" style={{ marginTop: 12 }}>
+                      <strong>No Active Live Trips Across SafarGo</strong>
+                      <p className="muted">Trips appear here once an operator clicks Live Trip.</p>
+                    </div>
+                  ) : (
+                    <div className="table-wrap" style={{ marginTop: 12 }}>
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Trip ID &amp; Operator</th>
+                            <th>Bus &amp; Driver</th>
+                            <th>Route</th>
+                            <th>Scheduled vs Actual Start</th>
+                            <th>Early Departure</th>
+                            <th>Passengers</th>
+                            <th>GPS Status</th>
+                            <th>Map</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {liveTripsMonitor.map((lt) => (
+                            <tr key={lt.scheduleId}>
+                              <td>
+                                <code>{lt.scheduleId}</code>
+                                <div>
+                                  <strong>{lt.operatorName}</strong>
+                                </div>
+                              </td>
+                              <td>
+                                <strong>{lt.busNumber}</strong>
+                                <div className="muted">{lt.busName}</div>
+                                <div className="muted" style={{ fontSize: 11.5 }}>
+                                  Driver: {lt.driverName || 'Assigned Crew'}
+                                  {lt.driverPhone ? ` • ${lt.driverPhone}` : ''}
+                                </div>
+                              </td>
+                              <td>
+                                <strong>
+                                  {lt.origin} → {lt.destination}
+                                </strong>
+                              </td>
+                              <td>
+                                <div>Sched: {new Date(lt.scheduledDeparture).toLocaleString()}</div>
+                                {lt.actualStartedAt && (
+                                  <div className="muted">
+                                    Actual: {new Date(lt.actualStartedAt).toLocaleString()}
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                {lt.earlyDeparture ? (
+                                  <div>
+                                    <span className="pill amber">
+                                      Early ({lt.earlyDepartureMinutes}m early)
+                                    </span>
+                                    <div style={{ fontSize: 11.5, color: '#92400E', marginTop: 4 }}>
+                                      {lt.earlyDepartureReason || 'Reason recorded'}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <span className="pill green">On Time</span>
+                                )}
+                              </td>
+                              <td>
+                                <strong>
+                                  {lt.onboardedCount}/{lt.totalBookedCount}
+                                </strong>{' '}
+                                onboarded
+                              </td>
+                              <td>
+                                <span
+                                  className={`pill ${lt.gpsStatus === 'LIVE' ? 'green' : 'amber'}`}
+                                >
+                                  {lt.gpsStatus === 'LIVE' ? 'LIVE' : 'LOCATION UNAVAILABLE'}
+                                </span>
+                                {lt.lastRealGpsAtMs && (
+                                  <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
+                                    {new Date(lt.lastRealGpsAtMs).toLocaleTimeString()}
+                                  </div>
+                                )}
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn-sm"
+                                  onClick={() => setLiveMapScheduleId(lt.scheduleId)}
+                                >
+                                  Focus
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {liveTripsMonitor.length > 0 && (
+                  <div className="card">
+                    <LiveFleetMap
+                      selectedScheduleId={liveMapScheduleId || liveTripsMonitor[0]?.scheduleId}
+                    />
+                  </div>
+                )}
               </div>
             )}
 

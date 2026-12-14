@@ -20,7 +20,8 @@ export type CustomerRoute =
   | 'checkout'
   | 'payment'
   | 'confirmation'
-  | 'my-bookings';
+  | 'my-bookings'
+  | 'live-track';
 
 export interface PassengerEntryDraft {
   seat: string;
@@ -140,6 +141,7 @@ function parseRouteFromLocation(): { route: CustomerRoute; params: URLSearchPara
   if (path.startsWith('/booking/payment')) return { route: 'payment', params };
   if (path.startsWith('/booking/confirmation')) return { route: 'confirmation', params };
   if (path.startsWith('/my-bookings')) return { route: 'my-bookings', params };
+  if (path.startsWith('/live-track')) return { route: 'live-track', params };
   return { route: 'home', params };
 }
 
@@ -154,6 +156,7 @@ const ROUTE_TO_PATH: Record<CustomerRoute, string> = {
   payment: '/booking/payment',
   confirmation: '/booking/confirmation',
   'my-bookings': '/my-bookings',
+  'live-track': '/live-track',
 };
 
 interface CustomerContextValue {
@@ -193,6 +196,8 @@ interface CustomerContextValue {
   tr: (key: string) => string;
   toast: string;
   showToast: (msg: string) => void;
+  accountSuspendedMessage: string | null;
+  clearSuspendedMessage: () => void;
 }
 
 const CustomerContext = createContext<CustomerContextValue | undefined>(undefined);
@@ -221,6 +226,8 @@ export const CustomerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [rewards, setRewards] = useState<any[]>([]);
   const [operators, setOperators] = useState<any[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [accountSuspendedMessage, setAccountSuspendedMessage] = useState<string | null>(null);
+  const clearSuspendedMessage = useCallback(() => setAccountSuspendedMessage(null), []);
 
   const [country, setCountryState] = useState<'IN' | 'SA'>(() => {
     try {
@@ -421,7 +428,17 @@ export const CustomerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         contactEmail: prev.contactEmail || sync.loyalty?.email || '',
         contactPhone: prev.contactPhone || sync.loyalty?.phone || '',
       }));
-    } catch {
+    } catch (err) {
+      const apiErr = err as Error & { status?: number; code?: string };
+      if (
+        apiErr?.code === 'ACCOUNT_SUSPENDED' ||
+        (apiErr?.status === 403 && /suspend/i.test(apiErr?.message || ''))
+      ) {
+        setAccountSuspendedMessage(
+          apiErr.message ||
+            'Account Suspended. Your account has been suspended. Please contact the administrator for assistance.'
+        );
+      }
       setCustomerToken(null);
       setTokenState(null);
       setCustomerProfile(null);
@@ -516,6 +533,8 @@ export const CustomerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       tr,
       toast,
       showToast,
+      accountSuspendedMessage,
+      clearSuspendedMessage,
     }),
     [
       sessionId,
@@ -551,6 +570,8 @@ export const CustomerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       tr,
       toast,
       showToast,
+      accountSuspendedMessage,
+      clearSuspendedMessage,
     ]
   );
 
