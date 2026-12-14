@@ -183,7 +183,7 @@ const CustomerShell: React.FC = () => {
             flexWrap: 'wrap',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 18 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', maxWidth: '100%' }}>
             <button
               onClick={() => navigate('home')}
               style={{
@@ -197,6 +197,7 @@ const CustomerShell: React.FC = () => {
                 fontWeight: 900,
                 fontSize: 19,
                 letterSpacing: '-0.02em',
+                flexShrink: 0,
               }}
             >
               <img
@@ -213,16 +214,18 @@ const CustomerShell: React.FC = () => {
               SafarGo
             </button>
 
-            <nav style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <nav style={{ display: 'flex', gap: 6, flexWrap: 'nowrap', overflowX: 'auto', maxWidth: '100%', paddingBottom: 2 }}>
               <button
                 onClick={() => navigate('home')}
                 className="btn-outline"
                 style={{
-                  background: route === 'home' ? 'rgba(20,184,166,0.18)' : 'transparent',
-                  color: '#e2e8f0',
-                  borderColor: 'rgba(255,255,255,0.14)',
+                  background: route === 'home' ? 'rgba(20,184,166,0.22)' : 'transparent',
+                  color: route === 'home' ? '#5eead4' : '#e2e8f0',
+                  borderColor: route === 'home' ? 'rgba(20,184,166,0.5)' : 'rgba(255,255,255,0.14)',
                   padding: '6px 12px',
                   fontSize: 12.5,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 {tr('bookBuses')}
@@ -231,11 +234,13 @@ const CustomerShell: React.FC = () => {
                 onClick={() => navigate('my-bookings')}
                 className="btn-outline"
                 style={{
-                  background: route === 'my-bookings' ? 'rgba(20,184,166,0.18)' : 'transparent',
-                  color: '#e2e8f0',
-                  borderColor: 'rgba(255,255,255,0.14)',
+                  background: route === 'my-bookings' ? 'rgba(20,184,166,0.22)' : 'transparent',
+                  color: route === 'my-bookings' ? '#5eead4' : '#e2e8f0',
+                  borderColor: route === 'my-bookings' ? 'rgba(20,184,166,0.5)' : 'rgba(255,255,255,0.14)',
                   padding: '6px 12px',
                   fontSize: 12.5,
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 <Ticket size={14} /> {tr('myBookings')}
@@ -243,11 +248,12 @@ const CustomerShell: React.FC = () => {
               <a
                 href="/operator"
                 style={{
-                  color: '#94a3b8',
+                  color: '#cbd5e1',
                   fontSize: 12,
                   padding: '7px 10px',
                   textDecoration: 'none',
                   whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 {tr('operatorPortal')}
@@ -259,6 +265,8 @@ const CustomerShell: React.FC = () => {
                   fontSize: 12,
                   padding: '7px 10px',
                   textDecoration: 'none',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 Agent ↗
@@ -270,6 +278,8 @@ const CustomerShell: React.FC = () => {
                   fontSize: 12,
                   padding: '7px 10px',
                   textDecoration: 'none',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
                 Admin ↗

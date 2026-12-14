@@ -5028,3 +5028,157 @@ test('E2E Email-Only OTP Flows (Twilio Disabled): Config, Create Account, Phone/
     else process.env.DISABLE_TWILIO_SMS_OTP = prevDisable;
   }
 });
+
+test('Phase 27: Completed trips stop LIVE GPS & confirmed seat count stays accurate even with blocked seats or completion', async () => {
+  const store = new SafarGoStore();
+  const app = createApp(store);
+  const server = app.listen(0);
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  const base = `http://127.0.0.1:${port}/api`;
+
+  try {
+    const adminLogin = await fetch(`${base}/admin/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD }),
+    });
+    const { token: adminToken } = (await adminLogin.json()) as { token: string };
+
+    const opRes = await fetch(`${base}/operator/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Deccan Elite Fleet',
+        code: 'DEC',
+        fleetType: 'Executive Coach',
+        contactEmail: 'ops@deccanelite.in',
+        password: 'Password1!',
+        licenseNumber: 'KA-ELITE-01',
+      }),
+    });
+    const op = (await opRes.json()) as { token: string; operator: { id: string } };
+    await fetch(`${base}/admin/operators/${op.operator.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ accountStatus: 'active' }),
+    });
+
+    // Future departure ~50 hours ahead to trigger ~2983+ min early departure when started now
+    const depFuture = new Date(Date.now() + 2983 * 60_000).toISOString();
+    const schRes = await fetch(`${base}/operator/schedules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${op.token}` },
+      body: JSON.stringify({
+        busNumber: 'KA-01-EXEC',
+        busClass: 'Executive Coach',
+        origin: 'Hyderabad',
+        destination: 'Pune',
+        departureTime: depFuture,
+        durationMinutes: 480,
+        price: 750,
+      }),
+    });
+    const { schedule } = (await schRes.json()) as { schedule: { id: string; totalSeats: number } };
+
+    // Operator blocks 10 seats — blocked seats MUST NOT count as booked passenger seats
+    await fetch(`${base}/operator/schedules/${schedule.id}/seats`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${op.token}` },
+      body: JSON.stringify({ blockedSeats: ['3A', '3B', '3C', '3D', '4A', '4B', '4C', '4D', '5A', '5B'] }),
+    });
+
+    // Customer books ONLY 2 seats
+    const paxRes = await fetch(`${base}/auth/passenger/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Arjun Rao',
+        email: 'arjun@safargo.in',
+        phone: '+919876501122',
+        password: 'Password1!',
+        countryCode: 'IN',
+      }),
+    });
+    const pax = (await paxRes.json()) as { token: string };
+
+    const bkRes = await fetch(`${base}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${pax.token}` },
+      body: JSON.stringify({
+        sessionId: 'sess-phase27',
+        scheduleId: schedule.id,
+        outboundSeats: ['1A', '1B'],
+        seatPassengers: [
+          { seat: '1A', name: 'Arjun Rao', email: 'arjun@safargo.in', phone: '+919876501122', age: '28', gender: 'M' },
+          { seat: '1B', name: 'Priya Rao', email: 'priya@safargo.in', phone: '+919876501123', age: '26', gender: 'F' },
+        ],
+        passengerName: 'Arjun Rao',
+        passengerPhone: '+919876501122',
+        passengerEmail: 'arjun@safargo.in',
+        paymentMethod: 'upi',
+      }),
+    });
+    assert.equal(bkRes.status, 201);
+
+    // Start live trip early with mandatory reason & push GPS fix
+    const startRes = await fetch(`${base}/operator/schedules/${schedule.id}/start-live`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${op.token}` },
+      body: JSON.stringify({ earlyDepartureReason: 'Ahead of schedule dispatch' }),
+    });
+    assert.equal(startRes.status, 200);
+
+    await fetch(`${base}/tracking/${schedule.id}/gps`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: 17.44, lng: 78.39, speedKmh: 62 }),
+    });
+
+    // While live: /api/auth/me shows confirmedBookedCount === 2 (NOT 12 or 36!), and bus in active buses
+    const meLive = (await (
+      await fetch(`${base}/auth/me`, { headers: { Authorization: `Bearer ${op.token}` } })
+    ).json()) as { schedules: any[]; buses: any[] };
+    const schLive = meLive.schedules.find((s) => s.id === schedule.id);
+    assert.equal(schLive.confirmedBookedCount, 2);
+    assert.equal(schLive.passengerBookedSeats.length, 2);
+    assert.equal(schLive.lifecycleState, 'in_progress');
+    assert.ok(meLive.buses.some((b) => b.scheduleId === schedule.id && b.gpsSource === 'live_device'));
+
+    // Now COMPLETE the trip -> GPS stops, completed trip disappears from tracking & operator buses, confirmedBookedCount stays 2!
+    const compRes = await fetch(`${base}/operator/schedules/${schedule.id}/complete`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${op.token}` },
+    });
+    assert.equal(compRes.status, 200);
+
+    const meAfter = (await (
+      await fetch(`${base}/auth/me`, { headers: { Authorization: `Bearer ${op.token}` } })
+    ).json()) as { schedules: any[]; buses: any[] };
+    const schAfter = meAfter.schedules.find((s) => s.id === schedule.id);
+    assert.equal(schAfter.lifecycleState, 'completed');
+    assert.equal(schAfter.confirmedBookedCount, 2);
+    assert.equal(schAfter.passengerBookedSeats.length, 2);
+    assert.equal(
+      meAfter.buses.some((b) => b.scheduleId === schedule.id),
+      false,
+      'Completed trip must not stay in active GPS buses'
+    );
+
+    const trackingAfter = (await (await fetch(`${base}/tracking`)).json()) as { buses: any[] };
+    assert.equal(
+      trackingAfter.buses.some((b) => b.scheduleId === schedule.id),
+      false,
+      'Completed trip must be removed from /api/tracking'
+    );
+
+    const gpsRejected = await fetch(`${base}/tracking/${schedule.id}/gps`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ lat: 17.5, lng: 78.4, speedKmh: 50 }),
+    });
+    assert.equal(gpsRejected.status, 400);
+  } finally {
+    server.close();
+  }
+});

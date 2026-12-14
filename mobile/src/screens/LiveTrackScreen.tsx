@@ -28,6 +28,7 @@ import {
   formatDateTime,
   formatDistance,
   formatDuration,
+  formatEarlyDuration,
   formatShortDate,
   formatTime,
   haversineKm,
@@ -346,6 +347,26 @@ export const LiveTrackScreen: React.FC<Props> = ({
   );
 
   const visibleFleet = useMemo(() => {
+    const isActiveTelemetryBus = (b: LiveBusTelemetry) => {
+      const lc = (b.lifecycleState || '').toLowerCase();
+      if (lc === 'completed' || lc === 'cancelled' || lc === 'draft' || lc === 'expired') {
+        return false;
+      }
+      const matchedSch = operatorSchedules.find((s) => s.id === b.scheduleId);
+      if (matchedSch) {
+        const sLc = (
+          (matchedSch as any).lifecycleState ||
+          matchedSch.status ||
+          (matchedSch as any).tripStatus ||
+          ''
+        ).toLowerCase();
+        if (sLc === 'completed' || sLc === 'cancelled' || sLc === 'draft' || sLc === 'expired') {
+          return false;
+        }
+      }
+      return true;
+    };
+
     if (mode === 'operator' && loggedInOperator) {
       const merged = [...fleet];
       operatorBuses.forEach((ob) => {
@@ -353,11 +374,11 @@ export const LiveTrackScreen: React.FC<Props> = ({
           merged.unshift(ob);
         }
       });
-      const mine = merged.filter((b) => b.operatorId === loggedInOperator.id);
-      return mine.length > 0 ? mine : operatorBuses;
+      const mine = merged.filter((b) => b.operatorId === loggedInOperator.id && isActiveTelemetryBus(b));
+      return mine.length > 0 ? mine : operatorBuses.filter(isActiveTelemetryBus);
     }
-    return fleet;
-  }, [mode, loggedInOperator, fleet, operatorBuses]);
+    return fleet.filter(isActiveTelemetryBus);
+  }, [mode, loggedInOperator, fleet, operatorBuses, operatorSchedules]);
 
   const selectedBus = useMemo(
     () =>
@@ -585,28 +606,34 @@ export const LiveTrackScreen: React.FC<Props> = ({
     }
   };
 
+  const showRadarSection = mode === 'passenger' || operatorTab === 'gps';
+
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.body}>
       <View style={styles.headerRow}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.title}>
-            {mode === 'operator' ? 'Operator Live GPS' : 'Live Bus Radar'}
+            {mode === 'operator' ? 'Operator Fleet Console' : 'Live Bus Radar'}
           </Text>
           <Text style={styles.sub}>
-            Real street map, bus icon, pickup distance &amp; ETA
+            {mode === 'operator'
+              ? 'Trip Dispatch, Boarding Check-In & Fleet Operations'
+              : 'Real street map, bus location, pickup distance & ETA'}
           </Text>
         </View>
-        <View style={styles.wsBadge}>
-          <View
-            style={[
-              styles.wsDot,
-              { backgroundColor: wsConnected ? COLORS.accent : COLORS.amber },
-            ]}
-          />
-          <Text style={styles.wsText}>
-            {wsConnected ? 'Live' : 'Connecting'}
-          </Text>
-        </View>
+        {showRadarSection && (
+          <View style={styles.wsBadge}>
+            <View
+              style={[
+                styles.wsDot,
+                { backgroundColor: wsConnected ? COLORS.accent : COLORS.amber },
+              ]}
+            />
+            <Text style={styles.wsText}>
+              {wsConnected ? 'Live' : 'Connecting'}
+            </Text>
+          </View>
+        )}
       </View>
 
       {/* Operator Console Controls (Only in Operator Session) */}
@@ -618,106 +645,107 @@ export const LiveTrackScreen: React.FC<Props> = ({
                 {loggedInOperator.name} ({loggedInOperator.code})
               </Text>
               <Text style={styles.opSub}>
-                Trip Check-In Management &amp; Live GPS Dispatch
+                {visibleFleet.length} active trip(s) in dispatch • {operatorSchedules.length} total scheduled
               </Text>
             </View>
           </View>
 
-          {/* Operator Mode Switch: My Trips & Check-In vs Live GPS Radar */}
-          <View style={{ flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 12 }}>
+          {/* Operator Mode Switch: Clean Mobile Segmented Bar */}
+          <View style={{ flexDirection: 'row', gap: 6, marginTop: 12, marginBottom: 14, backgroundColor: '#F1F5F9', padding: 4, borderRadius: 14 }}>
             <TouchableOpacity
-              style={[
-                styles.broadcastBtn,
-                {
-                  flex: 1,
-                  marginTop: 0,
-                  paddingVertical: 9,
-                  backgroundColor: operatorTab === 'trips' ? COLORS.navy : COLORS.bg,
-                },
-              ]}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                paddingVertical: 10,
+                paddingHorizontal: 6,
+                borderRadius: 11,
+                backgroundColor: operatorTab === 'trips' ? '#06101E' : 'transparent',
+              }}
               onPress={() => setOperatorTab('trips')}
             >
               <Ionicons
                 name="list-outline"
-                size={16}
-                color={operatorTab === 'trips' ? '#FFFFFF' : COLORS.text}
+                size={15}
+                color={operatorTab === 'trips' ? '#FFFFFF' : '#334155'}
               />
               <Text
-                style={[
-                  styles.broadcastBtnText,
-                  { fontSize: 12.5, color: operatorTab === 'trips' ? '#FFFFFF' : COLORS.text },
-                ]}
+                numberOfLines={1}
+                style={{ fontSize: 12, fontWeight: '800', color: operatorTab === 'trips' ? '#FFFFFF' : '#334155' }}
               >
-                My Trips ({operatorSchedules.length})
+                Trips ({operatorSchedules.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[
-                styles.broadcastBtn,
-                {
-                  flex: 1,
-                  marginTop: 0,
-                  paddingVertical: 9,
-                  backgroundColor: operatorTab === 'gps' ? COLORS.primary : COLORS.bg,
-                },
-              ]}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                paddingVertical: 10,
+                paddingHorizontal: 6,
+                borderRadius: 11,
+                backgroundColor: operatorTab === 'gps' ? COLORS.primary : 'transparent',
+              }}
               onPress={() => setOperatorTab('gps')}
             >
               <Ionicons
                 name="navigate-outline"
-                size={16}
-                color={operatorTab === 'gps' ? '#FFFFFF' : COLORS.text}
+                size={15}
+                color={operatorTab === 'gps' ? '#FFFFFF' : '#334155'}
               />
               <Text
-                style={[
-                  styles.broadcastBtnText,
-                  { fontSize: 12.5, color: operatorTab === 'gps' ? '#FFFFFF' : COLORS.text },
-                ]}
+                numberOfLines={1}
+                style={{ fontSize: 12, fontWeight: '800', color: operatorTab === 'gps' ? '#FFFFFF' : '#334155' }}
               >
-                Live GPS
+                Live GPS ({visibleFleet.length})
               </Text>
             </TouchableOpacity>
             <TouchableOpacity
-              style={[
-                styles.broadcastBtn,
-                {
-                  flex: 1,
-                  marginTop: 0,
-                  paddingVertical: 9,
-                  backgroundColor:
-                    operatorTab === 'reviews'
-                      ? '#DC2626'
-                      : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
-                        ? '#FEF2F2'
-                        : COLORS.bg,
-                },
-              ]}
+              style={{
+                flex: 1,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+                paddingVertical: 10,
+                paddingHorizontal: 6,
+                borderRadius: 11,
+                backgroundColor:
+                  operatorTab === 'reviews'
+                    ? '#DC2626'
+                    : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
+                      ? '#FEE2E2'
+                      : 'transparent',
+              }}
               onPress={() => setOperatorTab('reviews')}
             >
               <Ionicons
                 name="star-outline"
-                size={16}
+                size={15}
                 color={
                   operatorTab === 'reviews'
                     ? '#FFFFFF'
                     : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
                       ? '#DC2626'
-                      : COLORS.text
+                      : '#334155'
                 }
               />
               <Text
-                style={[
-                  styles.broadcastBtnText,
-                  {
-                    fontSize: 12.5,
-                    color:
-                      operatorTab === 'reviews'
-                        ? '#FFFFFF'
-                        : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
-                          ? '#DC2626'
-                          : COLORS.text,
-                  },
-                ]}
+                numberOfLines={1}
+                style={{
+                  fontSize: 12,
+                  fontWeight: '800',
+                  color:
+                    operatorTab === 'reviews'
+                      ? '#FFFFFF'
+                      : operatorReviews.some((r) => r.requiresAttention && !r.operatorResponse)
+                        ? '#DC2626'
+                        : '#334155',
+                }}
               >
                 Reviews ({operatorReviews.filter((r) => r.requiresAttention && !r.operatorResponse).length})
               </Text>
@@ -748,43 +776,74 @@ export const LiveTrackScreen: React.FC<Props> = ({
                     (trip.status === 'departed' ||
                       (trip as any).tripStatus === 'in_progress' ||
                       (trip as any).lifecycleState === 'in_progress');
-                  const bookedCnt = Math.max(0, (trip.totalSeats || 36) - (trip.availableSeats ?? 0));
+                  const isOnboarding =
+                    !isCompleted &&
+                    !isCancelled &&
+                    !isLive &&
+                    (trip as any).lifecycleState === 'boarding';
+                  const bookedCnt =
+                    typeof (trip as any).confirmedBookedCount === 'number'
+                      ? (trip as any).confirmedBookedCount
+                      : Array.isArray((trip as any).passengerBookedSeats)
+                        ? (trip as any).passengerBookedSeats.length
+                        : 0;
+                  const earlyDurationLabel = trip.earlyDeparture
+                    ? formatEarlyDuration(
+                        trip.earlyDepartureMinutes,
+                        trip.departureTime,
+                        trip.actualStartedAt
+                      )
+                    : '';
                   return (
                     <View
                       key={trip.id}
                       style={{
-                        backgroundColor: COLORS.bg,
-                        borderRadius: 14,
-                        padding: 13,
-                        marginBottom: 10,
+                        backgroundColor: '#FFFFFF',
+                        borderRadius: 16,
+                        padding: 14,
+                        marginBottom: 12,
                         borderWidth: 1,
-                        borderColor: COLORS.border,
+                        borderLeftWidth: 4,
+                        borderColor: '#E2E8F0',
+                        borderLeftColor: isCancelled
+                          ? '#EF4444'
+                          : isCompleted
+                            ? '#3B82F6'
+                            : isLive
+                              ? '#0D9488'
+                              : isOnboarding
+                                ? '#D97706'
+                                : '#10B981',
                       }}
                     >
                       <TouchableOpacity
                         onPress={() => {
                           setSelectedTripId(trip.id);
-                          setSelectedId(trip.id);
+                          if (!isCompleted && !isCancelled && !isDraft) {
+                            setSelectedId(trip.id);
+                          }
                         }}
                       >
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                          <Text style={{ fontSize: 14.5, fontWeight: '800', color: COLORS.navy }}>
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                          <Text style={{ fontSize: 15, fontWeight: '800', color: '#06101E', flex: 1 }}>
                             {trip.busNumber} • {trip.busClass}
                           </Text>
                           <View
                             style={{
-                              paddingHorizontal: 8,
-                              paddingVertical: 3,
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
                               borderRadius: 99,
                               backgroundColor: isCancelled
                                 ? '#FEE2E2'
                                 : isCompleted
-                                  ? '#E0E7FF'
+                                  ? '#EFF6FF'
                                   : isLive
                                     ? '#CCFBF1'
-                                    : isDraft
+                                    : isOnboarding
                                       ? '#FEF3C7'
-                                      : '#DCFCE7',
+                                      : isDraft
+                                        ? '#F1F5F9'
+                                        : '#DCFCE7',
                             }}
                           >
                             <Text
@@ -794,12 +853,14 @@ export const LiveTrackScreen: React.FC<Props> = ({
                                 color: isCancelled
                                   ? '#991B1B'
                                   : isCompleted
-                                    ? '#1E3A8A'
+                                    ? '#1D4ED8'
                                     : isLive
                                       ? '#0F766E'
-                                      : isDraft
-                                        ? '#92400E'
-                                        : '#166534',
+                                      : isOnboarding
+                                        ? '#B45309'
+                                        : isDraft
+                                          ? '#475569'
+                                          : '#166534',
                               }}
                             >
                               {isCancelled
@@ -807,30 +868,49 @@ export const LiveTrackScreen: React.FC<Props> = ({
                                 : isCompleted
                                   ? 'COMPLETED'
                                   : isLive
-                                    ? 'LIVE TRIP'
-                                    : isDraft
-                                      ? 'DRAFT'
-                                      : 'SCHEDULED'}
+                                    ? 'LIVE'
+                                    : isOnboarding
+                                      ? 'ONBOARDING'
+                                      : isDraft
+                                        ? 'DRAFT'
+                                        : 'SCHEDULED'}
                             </Text>
                           </View>
                         </View>
-                        <Text style={{ fontSize: 13.5, fontWeight: '700', color: COLORS.primaryDark }}>
+                        <Text style={{ fontSize: 14, fontWeight: '800', color: '#0F766E' }}>
                           {trip.origin} → {trip.destination}
                         </Text>
-                        <Text style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 3 }}>
-                          {formatShortDate(trip.departureTime)} • Departs {formatTime(trip.departureTime)} • Arrives {formatTime(trip.arrivalTime)}
+                        <Text style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
+                          Scheduled: {formatShortDate(trip.departureTime)} • {formatTime(trip.departureTime)} → {formatTime(trip.arrivalTime)}
                         </Text>
-                        {trip.earlyDeparture && (
-                          <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309', marginTop: 3 }}>
-                            Early Departure ({trip.earlyDepartureMinutes ?? 0}m early){trip.earlyDepartureReason ? `: ${trip.earlyDepartureReason}` : ''}
+                        {trip.actualStartedAt && (
+                          <Text style={{ fontSize: 11.5, color: '#334155', marginTop: 2 }}>
+                            Started: {formatDateTime(trip.actualStartedAt)}
+                            {isCompleted && trip.actualCompletedAt
+                              ? ` • Completed: ${formatDateTime(trip.actualCompletedAt)}`
+                              : ''}
                           </Text>
                         )}
-                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
-                          <Text style={{ fontSize: 12, fontWeight: '700', color: COLORS.text }}>
+                        {trip.earlyDeparture && (
+                          <View style={{ backgroundColor: '#FFFBEB', borderColor: '#FDE68A', borderWidth: 1, borderRadius: 10, padding: 8, marginTop: 6 }}>
+                            <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#B45309' }}>
+                              Departed {earlyDurationLabel}
+                            </Text>
+                            {trip.earlyDepartureReason ? (
+                              <Text style={{ fontSize: 11, color: '#78350F', marginTop: 2 }}>
+                                Reason: {trip.earlyDepartureReason}
+                              </Text>
+                            ) : null}
+                          </View>
+                        )}
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginTop: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F1F5F9' }}>
+                          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#06101E' }}>
                             {bookedCnt} booked / {trip.totalSeats} seats
                           </Text>
                           <Text style={{ fontSize: 12, fontWeight: '800', color: COLORS.primary }}>
-                            Manage Passengers &amp; QR Check-In →
+                            {isCompleted || isCancelled
+                              ? 'View Historical Summary →'
+                              : 'Passengers & QR Check-In →'}
                           </Text>
                         </View>
                       </TouchableOpacity>
@@ -954,21 +1034,62 @@ export const LiveTrackScreen: React.FC<Props> = ({
                     </View>
                   </View>
 
-                  <TouchableOpacity
-                    style={[styles.broadcastBtn, { backgroundColor: COLORS.navy, marginBottom: 12 }]}
-                    onPress={async () => {
-                      setScanErrorBanner('');
-                      setScannedPaxPreview(null);
-                      setBoardedResultCard(null);
-                      if (!cameraPermission?.granted) {
-                        await requestCameraPermission();
-                      }
-                      setScannerModalOpen(true);
-                    }}
-                  >
-                    <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
-                    <Text style={styles.broadcastBtnText}>Scan Passenger QR</Text>
-                  </TouchableOpacity>
+                  {(() => {
+                    const mSch = tripManifest.schedule as any;
+                    const isComp =
+                      mSch.status === 'completed' ||
+                      mSch.tripStatus === 'completed' ||
+                      mSch.lifecycleState === 'completed';
+                    const isCanc =
+                      mSch.status === 'cancelled' ||
+                      mSch.tripStatus === 'cancelled' ||
+                      mSch.lifecycleState === 'cancelled';
+                    if (isComp) {
+                      return (
+                        <View style={{ backgroundColor: '#EFF6FF', borderColor: '#BFDBFE', borderWidth: 1, borderRadius: 14, padding: 13, marginBottom: 12 }}>
+                          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#1E3A8A' }}>
+                            Trip Completed — Live GPS &amp; Active Boarding Closed
+                          </Text>
+                          <Text style={{ fontSize: 12, color: '#1E40AF', marginTop: 3 }}>
+                            Scheduled: {formatDateTime(mSch.departureTime)}
+                            {mSch.actualCompletedAt ? ` • Completed: ${formatDateTime(mSch.actualCompletedAt)}` : ''}
+                          </Text>
+                          {mSch.earlyDeparture && (
+                            <Text style={{ fontSize: 11.5, color: '#92400E', marginTop: 4, fontWeight: '700' }}>
+                              Departed {formatEarlyDuration(mSch.earlyDepartureMinutes, mSch.departureTime, mSch.actualStartedAt)}
+                              {mSch.earlyDepartureReason ? ` • Reason: ${mSch.earlyDepartureReason}` : ''}
+                            </Text>
+                          )}
+                        </View>
+                      );
+                    }
+                    if (isCanc) {
+                      return (
+                        <View style={{ backgroundColor: '#FEF2F2', borderColor: '#FECACA', borderWidth: 1, borderRadius: 14, padding: 13, marginBottom: 12 }}>
+                          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#991B1B' }}>
+                            Trip Cancelled — Active Operations Disabled
+                          </Text>
+                        </View>
+                      );
+                    }
+                    return (
+                      <TouchableOpacity
+                        style={[styles.broadcastBtn, { backgroundColor: COLORS.navy, marginBottom: 12 }]}
+                        onPress={async () => {
+                          setScanErrorBanner('');
+                          setScannedPaxPreview(null);
+                          setBoardedResultCard(null);
+                          if (!cameraPermission?.granted) {
+                            await requestCameraPermission();
+                          }
+                          setScannerModalOpen(true);
+                        }}
+                      >
+                        <Ionicons name="qr-code-outline" size={20} color="#FFFFFF" />
+                        <Text style={styles.broadcastBtnText}>Scan Passenger QR</Text>
+                      </TouchableOpacity>
+                    );
+                  })()}
 
                   {tripManifest.schedule.status !== 'completed' &&
                     (tripManifest.schedule as any).tripStatus !== 'completed' &&
@@ -1240,17 +1361,15 @@ export const LiveTrackScreen: React.FC<Props> = ({
               {broadcasting && lastFix && (
                 <View style={styles.liveFixBox}>
                   <Text style={styles.fixLine}>
-                    LIVE TO USERS &amp; ADMIN • {lastFix.lat.toFixed(6)}°,{' '}
-                    {lastFix.lng.toFixed(6)}°
+                    LIVE TRACKING BROADCAST • Accurate Location Synced
                   </Text>
                   <Text style={styles.fixMeta}>
-                    Speed: {lastFix.speedKmh} km/h • Heading: {lastFix.headingDeg}° •
-                    Accuracy: ±{lastFix.accuracyMeters}m • Packets: {packetsSent}
+                    Speed: {lastFix.speedKmh} km/h • Packets: {packetsSent}
                   </Text>
                 </View>
               )}
 
-              {selectedBus && (
+              {selectedBus && !['completed', 'cancelled', 'draft', 'expired'].includes(selectedBus.lifecycleState || '') ? (
                 <TouchableOpacity
                   style={[
                     styles.broadcastBtn,
@@ -1271,6 +1390,15 @@ export const LiveTrackScreen: React.FC<Props> = ({
                       : `Turn On Live GPS for ${selectedBus.busNumber}`}
                   </Text>
                 </TouchableOpacity>
+              ) : (
+                <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 14, borderWidth: 1, borderColor: '#E2E8F0' }}>
+                  <Text style={{ fontWeight: '800', fontSize: 13.5, color: '#0F172A' }}>
+                    No Active Trips Requiring Live GPS
+                  </Text>
+                  <Text style={{ fontSize: 12, color: '#64748B', marginTop: 3 }}>
+                    Completed and cancelled trips stop live location sharing automatically. Start an upcoming Scheduled trip in Trips to enable live GPS.
+                  </Text>
+                </View>
               )}
             </>
           )}
@@ -1635,6 +1763,8 @@ export const LiveTrackScreen: React.FC<Props> = ({
         </View>
       )}
 
+      {showRadarSection && (
+      <>
       {/* Bus Selector Chips */}
       <ScrollView
         horizontal
@@ -2022,9 +2152,16 @@ export const LiveTrackScreen: React.FC<Props> = ({
                   </Text>
                 )}
                 {selectedBus.earlyDeparture && (
-                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#B45309' }}>
-                    Started {selectedBus.earlyDepartureMinutes ?? 0} min early{selectedBus.earlyDepartureReason ? ` • ${selectedBus.earlyDepartureReason}` : ''}
-                  </Text>
+                  <View style={{ gap: 2 }}>
+                    <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#B45309' }}>
+                      Departed {formatEarlyDuration(selectedBus.earlyDepartureMinutes, selectedBus.departureTime, selectedBus.actualStartedAt)}
+                    </Text>
+                    {selectedBus.earlyDepartureReason ? (
+                      <Text style={{ fontSize: 11, color: '#78350F' }}>
+                        Reason: {selectedBus.earlyDepartureReason}
+                      </Text>
+                    ) : null}
+                  </View>
                 )}
               </View>
             )}
@@ -2223,6 +2360,8 @@ export const LiveTrackScreen: React.FC<Props> = ({
             </View>
           )}
         </>
+      )}
+      </>
       )}
       {/* Early Trip Departure Reason Confirmation Modal */}
       <Modal

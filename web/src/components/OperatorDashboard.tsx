@@ -55,6 +55,7 @@ import { OperatorQrScannerModal } from './OperatorQrScannerModal';
 import { RouteMapPreview } from './RouteMapPreview';
 import { TripSeatManager } from './TripSeatManager';
 import { TripWizardModal } from './TripWizardModal';
+import { formatEarlyDuration } from '../utils/errors';
 
 type OpSection =
   | 'overview'
@@ -669,25 +670,25 @@ export const OperatorDashboard: React.FC = () => {
     items: { id: OpSection; label: string; icon: React.ReactNode; badge?: number }[];
   }[] = [
     {
-      group: 'Operations (Daily)',
+      group: 'Operations',
       items: [
-        { id: 'overview', label: '1. Dashboard', icon: <Navigation size={17} /> },
+        { id: 'overview', label: 'Control Dashboard', icon: <Navigation size={17} /> },
         {
           id: 'buses',
-          label: '2. My Buses',
+          label: 'Fleet & Buses',
           icon: <Grid size={17} />,
           badge: registeredBuses.length || undefined,
         },
-        { id: 'routes', label: '3. My Routes', icon: <MapPin size={17} /> },
+        { id: 'routes', label: 'Routes & Stops', icon: <MapPin size={17} /> },
         {
           id: 'schedules',
-          label: '4. My Trips',
+          label: 'Trips & Inventory',
           icon: <Bus size={17} />,
           badge: schedules.length || undefined,
         },
         {
           id: 'live-trips',
-          label: '5. Live Trips',
+          label: 'Live Dispatch',
           icon: <Navigation size={17} />,
           badge: liveTripsMonitor.length || undefined,
         },
@@ -698,24 +699,24 @@ export const OperatorDashboard: React.FC = () => {
       items: [
         {
           id: 'bookings',
-          label: '5. Bookings & Passengers',
+          label: 'Bookings & Check-In',
           icon: <TicketCheck size={17} />,
           badge: bookings.filter((b) => b.status === 'PENDING_OPERATOR').length || undefined,
         },
       ],
     },
     {
-      group: 'Finance & Account',
+      group: 'Finance & Quality',
       items: [
-        { id: 'settlements', label: '6. Earnings & Settlements', icon: <DollarSign size={17} /> },
+        { id: 'settlements', label: 'Earnings & Payouts', icon: <DollarSign size={17} /> },
         {
           id: 'reviews',
-          label: '7. Reviews',
+          label: 'Passenger Reviews',
           icon: <Star size={17} />,
           badge: unrespondedAttentionCount || undefined,
         },
-        { id: 'profile', label: '8. Company Profile', icon: <User size={17} /> },
-        { id: 'help', label: '9. Help & Support', icon: <HelpCircle size={17} /> },
+        { id: 'profile', label: 'Company & KYC', icon: <User size={17} /> },
+        { id: 'help', label: 'Support Desk', icon: <HelpCircle size={17} /> },
       ],
     },
   ];
@@ -806,6 +807,13 @@ export const OperatorDashboard: React.FC = () => {
             ✕
           </button>
         </div>
+      )}
+
+      {mobileMenuOpen && (
+        <div
+          className="mobile-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+        />
       )}
 
       <aside
@@ -1100,57 +1108,80 @@ export const OperatorDashboard: React.FC = () => {
             {/* 1. DASHBOARD & QUICK START */}
             {section === 'overview' && (
               <div className="dash-stack anim-in">
-                <div
-                  className="card"
-                  style={{
-                    background: 'linear-gradient(135deg, #08101f 0%, #0f3a4a 100%)',
-                    color: '#ffffff',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 14,
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 11, fontWeight: 800, color: '#5eead4', textTransform: 'uppercase' }}>
-                      Easy 3-Step Operator Launchpad
+                <div className="exec-command-banner">
+                  <div style={{ flex: '1 1 360px' }}>
+                    <div
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        background: 'rgba(94, 234, 212, 0.14)',
+                        border: '1px solid rgba(94, 234, 212, 0.3)',
+                        borderRadius: 99,
+                        padding: '4px 12px',
+                        fontSize: 11,
+                        fontWeight: 800,
+                        color: '#5EEAD4',
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      FLEET COMMAND CENTER • {operator.code}
                     </div>
-                    <h3 style={{ margin: '4px 0', color: '#fff' }}>
-                      Launch a New Trip in Under 60 Seconds
+                    <h3 style={{ margin: '10px 0 4px', fontSize: 22, fontWeight: 800, color: '#FFFFFF' }}>
+                      {operator.name} Operations Overview
                     </h3>
-                    <div style={{ fontSize: 12.5, color: '#cbd5e1', display: 'flex', flexWrap: 'wrap', gap: 14 }}>
-                      <span>Today’s Departures: <strong>{schedules.filter((s) => s.departureTime?.slice(0, 10) === new Date().toISOString().slice(0, 10)).length}</strong></span>
-                      <span>Live / In Progress: <strong>{schedules.filter((s) => s.lifecycleState === 'in_progress' || s.lifecycleState === 'boarding').length}</strong></span>
-                      <span>Completed: <strong>{schedules.filter((s) => s.lifecycleState === 'completed').length}</strong></span>
-                      <span>Expired: <strong>{schedules.filter((s) => s.lifecycleState === 'expired').length}</strong></span>
+                    <p style={{ margin: 0, fontSize: 13, color: '#CBD5E1' }}>
+                      Manage live dispatches, inspect seat occupancy, scan passenger passes, and track settlements in real time.
+                    </p>
+                    <div className="exec-stat-strip">
+                      <div className="exec-stat-tile">
+                        <span>Today Departures</span>
+                        <strong>{schedules.filter((s) => s.departureTime?.slice(0, 10) === new Date().toISOString().slice(0, 10)).length}</strong>
+                      </div>
+                      <div className="exec-stat-tile">
+                        <span>Live Active</span>
+                        <strong>{liveTripsMonitor.length}</strong>
+                      </div>
+                      <div className="exec-stat-tile">
+                        <span>Completed</span>
+                        <strong>{schedules.filter((s) => s.lifecycleState === 'completed' || s.status === 'completed').length}</strong>
+                      </div>
+                      <div className="exec-stat-tile">
+                        <span>Total Fleet</span>
+                        <strong>{registeredBuses.length}</strong>
+                      </div>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn-glass"
-                      onClick={() => setSection('buses')}
-                    >
-                      1. My Buses ({registeredBuses.length})
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-glass"
-                      onClick={() => setSection('routes')}
-                    >
-                      2. My Routes ({routes.length})
-                    </button>
+                  <div style={{ display: 'grid', gap: 10, minWidth: 220 }}>
                     <button
                       type="button"
                       className="btn-primary"
+                      style={{ justifyContent: 'center', padding: '12px 18px', fontSize: 13.5 }}
                       onClick={() => {
                         setEditingTrip(null);
                         setWizardOpen(true);
                       }}
                     >
-                      <Plus size={14} /> 3. Guided Trip Wizard
+                      <Plus size={15} /> Launch Guided Trip Wizard
                     </button>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn-glass"
+                        style={{ flex: 1 }}
+                        onClick={() => setSection('buses')}
+                      >
+                        Fleet ({registeredBuses.length})
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-glass"
+                        style={{ flex: 1 }}
+                        onClick={() => setSection('routes')}
+                      >
+                        Routes ({routes.length})
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -2349,10 +2380,12 @@ export const OperatorDashboard: React.FC = () => {
                                     : isCompleted
                                     ? 'COMPLETED'
                                     : s.lifecycleState === 'in_progress' || s.status === 'departed'
-                                    ? 'LIVE TRIP'
+                                    ? 'LIVE'
+                                    : s.lifecycleState === 'boarding'
+                                    ? 'ONBOARDING'
                                     : isDraft
                                     ? 'DRAFT'
-                                    : 'LIVE'}
+                                    : 'SCHEDULED'}
                                 </span>
                               </div>
                               <div className="muted">
@@ -2364,8 +2397,15 @@ export const OperatorDashboard: React.FC = () => {
                                 </div>
                               )}
                               {s.earlyDeparture && (
-                                <div style={{ fontSize: 11, color: '#B45309', fontWeight: 700, marginTop: 2 }}>
-                                  Early Departure ({s.earlyDepartureMinutes ?? 0}m early): {s.earlyDepartureReason}
+                                <div style={{ fontSize: 11, color: '#B45309', fontWeight: 700, marginTop: 3 }}>
+                                  <div>
+                                    Departed {formatEarlyDuration(s.earlyDepartureMinutes, s.departureTime, s.actualStartedAt)}
+                                  </div>
+                                  {s.earlyDepartureReason && (
+                                    <div style={{ color: '#78350F', fontWeight: 600 }}>
+                                      Reason: {s.earlyDepartureReason}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -2378,16 +2418,24 @@ export const OperatorDashboard: React.FC = () => {
                             </td>
                             <td>
                               {(() => {
-                                const sold = Math.max(0, (s.totalSeats || 36) - (s.availableSeats ?? 0));
+                                const sold =
+                                  typeof s.confirmedBookedCount === 'number'
+                                    ? s.confirmedBookedCount
+                                    : Array.isArray(s.passengerBookedSeats)
+                                    ? s.passengerBookedSeats.length
+                                    : 0;
                                 const pct = Math.min(
                                   100,
                                   Math.round((sold / Math.max(1, s.totalSeats || 36)) * 100)
                                 );
                                 return (
-                                  <div style={{ minWidth: 110 }}>
+                                  <div style={{ minWidth: 120 }}>
                                     <span className="pill num">
-                                      {s.availableSeats}/{s.totalSeats} avail
+                                      {sold} booked / {s.totalSeats} seats
                                     </span>
+                                    <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
+                                      {s.availableSeats ?? 0} open
+                                    </div>
                                     <div className="occ-track">
                                       <div className="occ-fill" style={{ width: `${pct}%` }} />
                                     </div>
@@ -2698,11 +2746,13 @@ export const OperatorDashboard: React.FC = () => {
                                 {lt.earlyDeparture && (
                                   <div style={{ marginTop: 4 }}>
                                     <span className="pill amber">
-                                      Early ({lt.earlyDepartureMinutes}m early)
+                                      Departed {formatEarlyDuration(lt.earlyDepartureMinutes, lt.scheduledDeparture, lt.actualStartedAt)}
                                     </span>
-                                    <div style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
-                                      Reason: {lt.earlyDepartureReason}
-                                    </div>
+                                    {lt.earlyDepartureReason && (
+                                      <div style={{ fontSize: 11.5, color: '#92400E', marginTop: 2 }}>
+                                        Reason: {lt.earlyDepartureReason}
+                                      </div>
+                                    )}
                                   </div>
                                 )}
                               </td>
@@ -3053,32 +3103,66 @@ export const OperatorDashboard: React.FC = () => {
                         Click any trip below to open its Detailed Trip Check-in &amp; Passenger Lists:
                       </p>
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 12 }}>
-                        {schedules.map((s) => (
-                          <button
-                            key={s.id}
-                            type="button"
-                            className="stat-box"
-                            style={{ textAlign: 'left', cursor: 'pointer', background: '#FFFFFF', border: '1px solid #CBD5E1' }}
-                            onClick={() => setManifestScheduleId(s.id)}
-                          >
-                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                              <strong style={{ color: '#0F172A' }}>{s.busNumber}</strong>
-                              <span className={`pill ${s.tripStatus === 'draft' ? 'amber' : 'green'}`}>
-                                {s.tripStatus === 'draft' ? 'DRAFT' : 'LIVE'}
-                              </span>
-                            </div>
-                            <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0F766E' }}>
-                              {s.origin} → {s.destination}
-                            </div>
-                            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                              {new Date(s.departureTime).toLocaleDateString()} •{' '}
-                              {new Date(s.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                            </div>
-                            <div style={{ fontSize: 11.5, color: '#475569', marginTop: 6 }}>
-                              {(s.passengerBookedSeats ?? []).length} booked / {s.totalSeats} seats → Open Check-In
-                            </div>
-                          </button>
-                        ))}
+                        {schedules.map((s) => {
+                          const lc = (s.lifecycleState || s.status || s.tripStatus || '').toLowerCase();
+                          const isComp = lc === 'completed';
+                          const isCanc = lc === 'cancelled';
+                          const isLive = lc === 'in_progress' || s.status === 'departed';
+                          const isDrft = s.tripStatus === 'draft';
+                          const bookedCount =
+                            typeof s.confirmedBookedCount === 'number'
+                              ? s.confirmedBookedCount
+                              : Array.isArray(s.passengerBookedSeats)
+                              ? s.passengerBookedSeats.length
+                              : 0;
+                          return (
+                            <button
+                              key={s.id}
+                              type="button"
+                              className="stat-box"
+                              style={{ textAlign: 'left', cursor: 'pointer', background: '#FFFFFF', border: '1px solid #CBD5E1' }}
+                              onClick={() => setManifestScheduleId(s.id)}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                                <strong style={{ color: '#0F172A' }}>{s.busNumber}</strong>
+                                <span
+                                  className={`pill ${
+                                    isCanc
+                                      ? 'red'
+                                      : isComp
+                                      ? 'indigo'
+                                      : isLive
+                                      ? 'teal'
+                                      : isDrft
+                                      ? 'amber'
+                                      : 'green'
+                                  }`}
+                                >
+                                  {isCanc
+                                    ? 'CANCELLED'
+                                    : isComp
+                                    ? 'COMPLETED'
+                                    : isLive
+                                    ? 'LIVE'
+                                    : isDrft
+                                    ? 'DRAFT'
+                                    : 'SCHEDULED'}
+                                </span>
+                              </div>
+                              <div style={{ fontWeight: 700, fontSize: 13.5, color: '#0F766E' }}>
+                                {s.origin} → {s.destination}
+                              </div>
+                              <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                                {new Date(s.departureTime).toLocaleDateString()} •{' '}
+                                {new Date(s.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </div>
+                              <div style={{ fontSize: 11.5, color: '#475569', marginTop: 6 }}>
+                                {bookedCount} booked / {s.totalSeats} seats →{' '}
+                                {isComp || isCanc ? 'View Historical Roster' : 'Open Check-In'}
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   ) : (
@@ -3117,18 +3201,35 @@ export const OperatorDashboard: React.FC = () => {
                                 : 'N/A'}{' '}
                               • Status:{' '}
                               <strong>
-                                {manifest.schedule?.tripStatus === 'draft' ? 'DRAFT' : 'LIVE'}
+                                {(() => {
+                                  const ms = manifest.schedule || {};
+                                  const st = (ms.lifecycleState || ms.status || ms.tripStatus || '').toLowerCase();
+                                  if (st === 'cancelled') return 'CANCELLED';
+                                  if (st === 'completed') return 'COMPLETED';
+                                  if (st === 'in_progress' || ms.status === 'departed') return 'LIVE';
+                                  if (ms.tripStatus === 'draft') return 'DRAFT';
+                                  return 'SCHEDULED';
+                                })()}
                               </strong>
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            className="btn-primary"
-                            style={{ padding: '10px 18px', fontSize: 14 }}
-                            onClick={() => setQrScannerOpen(true)}
-                          >
-                            <QrCode size={17} /> Scan Passenger QR
-                          </button>
+                          {!['completed', 'cancelled'].includes(
+                            (
+                              manifest.schedule?.lifecycleState ||
+                              manifest.schedule?.status ||
+                              manifest.schedule?.tripStatus ||
+                              ''
+                            ).toLowerCase()
+                          ) && (
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              style={{ padding: '10px 18px', fontSize: 14 }}
+                              onClick={() => setQrScannerOpen(true)}
+                            >
+                              <QrCode size={17} /> Scan Passenger QR
+                            </button>
+                          )}
                         </div>
 
                         {/* Route & Intermediate Stops + Boarding / Dropping Points */}

@@ -77,3 +77,29 @@ export function toFriendlyErrorMessage(
     .replace(/\bRequest ID:?\s*[a-z0-9-]+/gi, '')
     .trim();
 }
+
+export function formatEarlyDuration(
+  minutesInput?: number | null,
+  scheduledDepartureIso?: string,
+  actualStartedIso?: string
+): string {
+  let mins = Number(minutesInput ?? 0);
+  if ((!Number.isFinite(mins) || mins <= 0) && scheduledDepartureIso && actualStartedIso) {
+    const depMs = new Date(scheduledDepartureIso).getTime();
+    const startMs = new Date(actualStartedIso).getTime();
+    if (Number.isFinite(depMs) && Number.isFinite(startMs) && depMs > startMs) {
+      mins = Math.max(1, Math.round((depMs - startMs) / 60_000));
+    }
+  }
+  const safe = Math.max(1, Math.round(Number.isFinite(mins) ? mins : 1));
+  const days = Math.floor(safe / 1440);
+  const hours = Math.floor((safe % 1440) / 60);
+  const minsRem = safe % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hour' : 'hours'}`);
+  if (minsRem > 0 || parts.length === 0) {
+    parts.push(`${minsRem} ${minsRem === 1 ? 'minute' : 'minutes'}`);
+  }
+  return `${parts.join(' ')} early`;
+}

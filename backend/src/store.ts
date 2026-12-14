@@ -1671,8 +1671,14 @@ export class SafarGoStore {
     if (session.role === 'operator' && session.operatorId) {
       const op = this.operators.find((o) => o.id === session.operatorId);
       if (!op) throw new Error('Operator account not found.');
-      const mySchedules = this.schedules.filter((s) => s.operatorId === op.id);
-      const myBuses = mySchedules.slice(0, 20).map((s) => this.getBusTelemetry(s.id));
+      this.autoCompleteElapsedTrips();
+      const mySchedules = this.schedules
+        .filter((s) => s.operatorId === op.id)
+        .map((s) => this.enrichOperatorSchedule(s));
+      const myBuses = mySchedules
+        .filter((s) => !['completed', 'cancelled', 'draft', 'expired'].includes(s.lifecycleState || ''))
+        .slice(0, 20)
+        .map((s) => this.getBusTelemetry(s.id));
       return {
         role: 'operator' as const,
         operator: sanitizeOperator(op),
@@ -2154,6 +2160,36 @@ export class SafarGoStore {
         { id: 'def-door', deck: 'lower', row: 0, col: 0, cellType: 'door' },
         { id: 'def-driver', deck: 'lower', row: 0, col: 4, cellType: 'driver' },
       ],
+    };
+  }
+
+  public getConfirmedBookedSeatIds(scheduleId: string): string[] {
+    const activeSeatSet = new Set<string>(this.bookedSeatsMap[scheduleId] ?? []);
+    const activeBookings = this.bookings.filter(
+      (b) =>
+        b.status !== 'CANCELLED' &&
+        b.status !== 'REJECTED' &&
+        (b.outbound.scheduleId === scheduleId || b.returnLeg?.scheduleId === scheduleId)
+    );
+    if (activeBookings.length > 0) {
+      for (const b of activeBookings) {
+        const leg = b.outbound.scheduleId === scheduleId ? b.outbound : b.returnLeg;
+        (leg?.seats ?? []).forEach((s) => activeSeatSet.add(s));
+      }
+    }
+    return Array.from(activeSeatSet);
+  }
+
+  public enrichOperatorSchedule(s: Schedule) {
+    const lifecycleState = this.computeTripLifecycleState(s);
+    const passengerBookedSeats = this.getConfirmedBookedSeatIds(s.id);
+    return {
+      ...s,
+      lifecycleState,
+      availableSeats: this.getAvailableSeatCount(s.id),
+      passengerBookedSeats,
+      confirmedBookedCount: passengerBookedSeats.length,
+      blockedSeats: s.blockedSeats ?? [],
     };
   }
 
@@ -4199,6 +4235,13 @@ export class SafarGoStore {
     headingDeg?: number,
     accuracyMeters?: number
   ): LiveBusTelemetry {
+    const sch = this.schedules.find((s) => s.id === scheduleId);
+    if (sch) {
+      const lc = this.computeTripLifecycleState(sch);
+      if (lc === 'completed' || lc === 'cancelled' || lc === 'expired') {
+        throw new Error('Live location tracking is closed because this trip is no longer active.');
+      }
+    }
     const st = this.ensureTelemetry(scheduleId);
     const nowMs = Date.now();
     const prevLat = st.overrideLat;
@@ -4394,11 +4437,16 @@ export class SafarGoStore {
   }
 
   public getAllLiveBuses(filterOperatorId?: string): LiveBusTelemetry[] {
+    this.autoCompleteElapsedTrips();
     return this.schedules
       .filter((s) => {
         const op = this.operators.find((o) => o.id === s.operatorId);
         if (!op || op.accountStatus !== 'active') return false;
         if (filterOperatorId && s.operatorId !== filterOperatorId) return false;
+        const lc = this.computeTripLifecycleState(s);
+        if (lc === 'completed' || lc === 'cancelled' || lc === 'draft' || lc === 'expired') {
+          return false;
+        }
         return true;
       })
       .slice(0, 30)
@@ -4674,8 +4722,13 @@ export class SafarGoStore {
     const session = this.issueSession('operator', op.loginEmail || cleanId, {
       operatorId: op.id,
     });
-    const mySchedules = this.schedules.filter((s) => s.operatorId === op.id);
-    const myBuses = mySchedules.slice(0, 20).map((s) => this.getBusTelemetry(s.id));
+    const mySchedules = this.schedules
+      .filter((s) => s.operatorId === op.id)
+      .map((s) => this.enrichOperatorSchedule(s));
+    const myBuses = mySchedules
+      .filter((s) => !['completed', 'cancelled', 'draft', 'expired'].includes(s.lifecycleState || ''))
+      .slice(0, 20)
+      .map((s) => this.getBusTelemetry(s.id));
     return {
       token: session.token,
       operator: sanitizeOperator(op),
@@ -5364,9 +5417,17 @@ export class SafarGoStore {
     sch.actualCompletedAt = sch.actualCompletedAt || nowIso;
 
     const tel = this.ensureTelemetry(sch.id);
+    delete tel.overrideLat;
+    delete tel.overrideLng;
+    delete tel.overrideHeading;
+    delete tel.accuracyMeters;
+    delete tel.lastRealGpsAtMs;
     tel.progress01 = 1;
     tel.speedKmh = 0;
     tel.seq += 1;
+    if (this.onTelemetryPush) {
+      this.onTelemetryPush(sch.id);
+    }
 
     const op = this.operators.find((o) => o.id === sch.operatorId);
     let updatedBookings = 0;

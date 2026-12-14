@@ -1680,18 +1680,14 @@ export function createApp(
     const mySeatTemplates = store.seatTemplates.filter((t) => t.operatorId === op.id);
     const mySchedules = store.schedules
       .filter((s) => s.operatorId === op.id)
-      .map((s) => ({
-        ...s,
-        lifecycleState: store.computeTripLifecycleState(s),
-        availableSeats: store.getAvailableSeatCount(s.id),
-        passengerBookedSeats: store.bookedSeatsMap[s.id] ?? [],
-        blockedSeats: s.blockedSeats ?? [],
-      }));
+      .map((s) => store.enrichOperatorSchedule(s));
     const myBookings = store.bookings
       .filter((b) => b.outbound.operatorId === op.id || b.returnLeg?.operatorId === op.id)
       .map((b) => store.ensureBookingQrTickets(b));
     const mySettlements = store.getOperatorSettlements(op.id);
-    const myBuses = mySchedules.map((s) => store.getBusTelemetry(s.id));
+    const myBuses = mySchedules
+      .filter((s) => !['completed', 'cancelled', 'draft', 'expired'].includes(s.lifecycleState || ''))
+      .map((s) => store.getBusTelemetry(s.id));
     const myReviews = store.reviews.filter((r) => r.operatorId === op.id);
     const myAlerts = store.operatorAlerts.filter((a) => a.operatorId === op.id);
     const myLiabilities = store.operatorLiabilities.filter((l) => l.operatorId === op.id);

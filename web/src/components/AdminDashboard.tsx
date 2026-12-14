@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { getAdminToken, setAdminToken, webApi, type SmartLocationItem } from '../api';
+import { formatEarlyDuration } from '../utils/errors';
 import { LiveFleetMap } from './LiveFleetMap';
 
 type AdminSection =
@@ -370,6 +371,13 @@ export const AdminDashboard: React.FC = () => {
           }}
         />
       )}
+      {mobileNavOpen && (
+        <div
+          className="mobile-backdrop"
+          onClick={() => setMobileNavOpen(false)}
+        />
+      )}
+
       <aside className={`sidebar ${mobileNavOpen ? 'mobile-open' : ''}`}>
         <div className="brand-wrap">
           <img
@@ -445,14 +453,82 @@ export const AdminDashboard: React.FC = () => {
               </span>
             </div>
           </div>
-          <button className="btn-primary" onClick={loadAll}>
-            Refresh Live Data
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span className="pill green">
+              ● Live Platform Active
+            </span>
+            <button className="btn-primary" onClick={loadAll}>
+              <RefreshCw size={14} /> Sync Platform Data
+            </button>
+          </div>
         </header>
 
         <main className="main-container">
           <div className="dash-stack">
             {notice && <div className="notice">{notice}</div>}
+
+            {section === 'overview' && (
+              <div className="exec-command-banner" style={{ marginBottom: 4 }}>
+                <div style={{ flex: '1 1 360px' }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      background: 'rgba(94, 234, 212, 0.14)',
+                      border: '1px solid rgba(94, 234, 212, 0.3)',
+                      borderRadius: 99,
+                      padding: '4px 12px',
+                      fontSize: 11,
+                      fontWeight: 800,
+                      color: '#5EEAD4',
+                    }}
+                  >
+                    SAFARGO CONTROL TOWER • PLATFORM GOVERNANCE
+                  </div>
+                  <h3 style={{ margin: '10px 0 4px', fontSize: 22, fontWeight: 800, color: '#FFFFFF' }}>
+                    Enterprise Operations &amp; Revenue Oversight
+                  </h3>
+                  <p style={{ margin: 0, fontSize: 13, color: '#CBD5E1' }}>
+                    Monitor live active coaches, approve partner KYC applications, audit settlements, and resolve refund requests.
+                  </p>
+                  <div className="exec-stat-strip">
+                    <div className="exec-stat-tile">
+                      <span>Live Coaches</span>
+                      <strong>{liveTripsMonitor.length}</strong>
+                    </div>
+                    <div className="exec-stat-tile">
+                      <span>Active Operators</span>
+                      <strong>{report?.activeOperators ?? operators.filter((o: any) => o.accountStatus === 'active').length}</strong>
+                    </div>
+                    <div className="exec-stat-tile">
+                      <span>Passengers</span>
+                      <strong>{passengers.length}</strong>
+                    </div>
+                    <div className="exec-stat-tile">
+                      <span>Pending Refunds</span>
+                      <strong>{finOverview?.metrics?.totalRefundsPendingCount ?? 0}</strong>
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn-glass"
+                    onClick={() => setSection('live-trips')}
+                  >
+                    Live Monitor ({liveTripsMonitor.length})
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-glass"
+                    onClick={() => setSection('reconciliation')}
+                  >
+                    Refund Queue ({finOverview?.metrics?.totalRefundsPendingCount ?? 0})
+                  </button>
+                </div>
+              </div>
+            )}
 
             {pendingOpsCount > 0 && section !== 'operators' && (
               <div className="lock-gate" style={{ padding: 16 }}>
@@ -2403,7 +2479,7 @@ export const AdminDashboard: React.FC = () => {
                                 {lt.earlyDeparture ? (
                                   <div>
                                     <span className="pill amber">
-                                      Early ({lt.earlyDepartureMinutes}m early)
+                                      Departed {formatEarlyDuration(lt.earlyDepartureMinutes, lt.scheduledDeparture, lt.actualStartedAt)}
                                     </span>
                                     <div style={{ fontSize: 11.5, color: '#92400E', marginTop: 4 }}>
                                       {lt.earlyDepartureReason || 'Reason recorded'}

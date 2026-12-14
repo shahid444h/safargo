@@ -1087,6 +1087,12 @@ textarea:focus {
   color: #3730a3;
 }
 
+.pill.navy {
+  background: #eff6ff;
+  color: #1e3a8a;
+  border: 1px solid #bfdbfe;
+}
+
 .action-cell {
   display: flex;
   gap: 6px;
@@ -1970,23 +1976,103 @@ textarea:focus {
   .sidebar {
     position: fixed;
     left: 0;
+    top: 0;
+    bottom: 0;
+    z-index: 95;
     transform: translateX(-100%);
     transition: transform 0.25s var(--ease);
   }
   .sidebar.mobile-open {
     transform: translateX(0);
+    box-shadow: 12px 0 40px rgba(2, 6, 23, 0.45);
+  }
+  .mobile-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    background: rgba(2, 6, 23, 0.55);
+    backdrop-filter: blur(3px);
   }
   .mobile-nav-trigger {
     display: inline-grid;
   }
+  .topbar {
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    gap: 10px;
+  }
+  .topbar-right {
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+  }
   .global-search-box {
-    width: 180px;
+    width: 100%;
+    order: 10;
   }
   .tracking-grid,
   .lock-steps,
   .row-2 {
     grid-template-columns: 1fr;
   }
+}
+
+/* Executive Hero & Status Grid Helpers */
+.exec-command-banner {
+  background: radial-gradient(circle at 88% 18%, rgba(20, 184, 166, 0.28), transparent 48%),
+    linear-gradient(135deg, #06101e 0%, #0b2438 56%, #0d5c54 100%);
+  color: #ffffff;
+  border-radius: 20px;
+  padding: 24px 26px;
+  border: 1px solid rgba(94, 234, 212, 0.2);
+  box-shadow: 0 20px 48px rgba(6, 16, 30, 0.22);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.exec-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.exec-stat-tile {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 12px;
+  padding: 10px 13px;
+}
+
+.exec-stat-tile span {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #99f6e4;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.exec-stat-tile strong {
+  display: block;
+  font-size: 20px;
+  font-weight: 800;
+  color: #ffffff;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.fin-tier-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 @media print {
