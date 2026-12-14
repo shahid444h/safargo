@@ -1,3 +1,5 @@
+import { toFriendlyErrorMessage, type ErrorContextType } from './utils/errors';
+
 function resolveApiBase(): string {
   const rawEnv = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
   if (rawEnv) {
@@ -84,7 +86,7 @@ export function setAdminToken(token: string | null): void {
 
 async function req<T>(
   path: string,
-  options?: RequestInit & { token?: string | null }
+  options?: RequestInit & { token?: string | null; errorContext?: ErrorContextType }
 ): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -93,21 +95,48 @@ async function req<T>(
   if (options?.token) {
     headers.Authorization = `Bearer ${options.token}`;
   }
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    const err = new Error(data.error || `HTTP ${res.status}`) as Error & {
-      status?: number;
-      code?: string;
-    };
-    err.status = res.status;
-    err.code = data.code;
-    throw err;
+  const inferContext = (): ErrorContextType =>
+    options?.errorContext ||
+    (path.includes('/payments')
+      ? 'payment'
+      : path.includes('/bookings')
+        ? 'booking'
+        : path.includes('/tracking')
+          ? 'gps'
+          : path.includes('/auth')
+            ? 'auth'
+            : 'general');
+
+  try {
+    const res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+    const raw = await res.text();
+    let data: any = {};
+    if (raw) {
+      try {
+        data = JSON.parse(raw);
+      } catch {
+        data = {};
+      }
+    }
+    if (!res.ok) {
+      const err = new Error(
+        toFriendlyErrorMessage(data?.error || '', inferContext(), res.status, data?.code)
+      ) as Error & {
+        status?: number;
+        code?: string;
+      };
+      err.status = res.status;
+      err.code = data?.code;
+      throw err;
+    }
+    return data as T;
+  } catch (err: any) {
+    if (err?.status !== undefined) throw err;
+    throw new Error(toFriendlyErrorMessage(err, inferContext()));
   }
-  return data as T;
 }
 
 export interface GeoPoint {
@@ -1220,14 +1249,14 @@ export const webApi = {
       headers: tok ? { Authorization: `Bearer ${tok}` } : {},
     });
     if (!res.ok) {
-      let msg = `Failed to download ticket PDF (${res.status})`;
+      let msg = '';
       try {
         const j = await res.json();
-        if (j?.error) msg = j.error;
+        if (j?.error) msg = String(j.error);
       } catch {
         // ignore
       }
-      throw new Error(msg);
+      throw new Error(toFriendlyErrorMessage(msg, 'pdf', res.status));
     }
     return res.blob();
   },

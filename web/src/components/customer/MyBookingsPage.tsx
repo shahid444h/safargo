@@ -21,6 +21,7 @@ export const MyBookingsPage: React.FC = () => {
     setAuthModalOpen,
     bookings,
     refreshCustomerData,
+    urlParams,
     navigate,
     updateDraft,
     formatPrice,
@@ -43,6 +44,7 @@ export const MyBookingsPage: React.FC = () => {
   } | null>(null);
 
   const [reviewTarget, setReviewTarget] = useState<any>(null);
+  const [viewedReviewTarget, setViewedReviewTarget] = useState<any>(null);
   const [reviewRating, setReviewRating] = useState(5);
   const [reviewCats, setReviewCats] = useState({
     punctuality: 5,
@@ -54,6 +56,7 @@ export const MyBookingsPage: React.FC = () => {
   const [dismissedReviewIds, setDismissedReviewIds] = useState<string[]>([]);
   const [locallyReviewedIds, setLocallyReviewedIds] = useState<string[]>([]);
   const autoPromptedReviewRef = useRef<Set<string>>(new Set());
+  const handledDeepLinkRef = useRef<string | null>(null);
 
   const [newTravelerName, setNewTravelerName] = useState('');
   const [newTravelerAge, setNewTravelerAge] = useState('28');
@@ -99,18 +102,40 @@ export const MyBookingsPage: React.FC = () => {
     [categorized.completed, locallyReviewedIds, dismissedReviewIds]
   );
 
+  const reviewBookingIdParam = urlParams?.get('reviewBookingId') || '';
+
+  // Deep-link handling for reviewBookingId (notification click across any state)
+  useEffect(() => {
+    const deepId = reviewBookingIdParam;
+    if (!customerToken || !deepId || bookings.length === 0) return;
+    if (handledDeepLinkRef.current === deepId) return;
+    const match = bookings.find(
+      (b) => b.id === deepId || b.pnr === deepId || b.outbound?.scheduleId === deepId
+    );
+    if (!match) return;
+    handledDeepLinkRef.current = deepId;
+    setTab('completed');
+    if (match.hasReview || match.review || locallyReviewedIds.includes(match.id)) {
+      setViewedReviewTarget(match);
+    } else {
+      setReviewTarget(match);
+    }
+  }, [customerToken, reviewBookingIdParam, bookings, locallyReviewedIds]);
+
   useEffect(() => {
     if (
       customerToken &&
       unreviewedCompleted &&
       !reviewTarget &&
+      !viewedReviewTarget &&
       !cancelTarget &&
+      !reviewBookingIdParam &&
       !autoPromptedReviewRef.current.has(unreviewedCompleted.id)
     ) {
       autoPromptedReviewRef.current.add(unreviewedCompleted.id);
       setReviewTarget(unreviewedCompleted);
     }
-  }, [customerToken, unreviewedCompleted, reviewTarget, cancelTarget]);
+  }, [customerToken, unreviewedCompleted, reviewTarget, viewedReviewTarget, cancelTarget, reviewBookingIdParam]);
 
   if (!customerToken) {
     return (
@@ -1014,14 +1039,35 @@ export const MyBookingsPage: React.FC = () => {
             position: 'fixed',
             inset: 0,
             background: 'rgba(15,23,42,0.6)',
+            backdropFilter: 'blur(4px)',
             display: 'grid',
             placeItems: 'center',
             zIndex: 80,
             padding: 16,
           }}
+          onClick={() => {
+            setDismissedReviewIds((p) => [...p, reviewTarget.id]);
+            setReviewTarget(null);
+            if (reviewBookingIdParam) navigate('my-bookings');
+          }}
         >
-          <div className="card" style={{ maxWidth: 420, width: '100%', padding: 24 }}>
-            <h3 style={{ marginTop: 0 }}>Review {reviewTarget.operatorName}</h3>
+          <div className="card" style={{ maxWidth: 460, width: '100%', padding: 24 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ marginTop: 0, marginBottom: 6 }}>Rate &amp; Review Your Journey</h3>
+            <div style={{ background: 'var(--surface-soft)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 12px', marginBottom: 14, fontSize: 12.5 }}>
+              <div style={{ fontWeight: 800, color: 'var(--text)' }}>
+                {reviewTarget.outbound?.operatorName || reviewTarget.operatorName || 'SafarGo Partner'}
+                {reviewTarget.outbound?.busNumber ? ` • ${reviewTarget.outbound.busNumber}` : ''}
+              </div>
+              <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                {reviewTarget.outbound?.origin || reviewTarget.origin} → {reviewTarget.outbound?.destination || reviewTarget.destination}
+              </div>
+              <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                PNR: <strong>{reviewTarget.pnr}</strong> •{' '}
+                {(reviewTarget.outbound?.departureTime || reviewTarget.departureTime)
+                  ? new Date(reviewTarget.outbound?.departureTime || reviewTarget.departureTime).toLocaleDateString()
+                  : 'Completed Ride'}
+              </div>
+            </div>
             <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
               {[1, 2, 3, 4, 5].map((n) => (
                 <button
@@ -1058,11 +1104,78 @@ export const MyBookingsPage: React.FC = () => {
               style={{ width: '100%', padding: 10, borderRadius: 10, border: '1px solid var(--border)', marginBottom: 14 }}
             />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
-              <button className="btn-outline" onClick={() => setReviewTarget(null)}>
+              <button
+                className="btn-outline"
+                onClick={() => {
+                  setDismissedReviewIds((p) => [...p, reviewTarget.id]);
+                  setReviewTarget(null);
+                  if (reviewBookingIdParam) navigate('my-bookings');
+                }}
+              >
                 Cancel
               </button>
               <button className="btn-primary" onClick={submitReview}>
                 Submit Review
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Already Reviewed Read-Only Modal */}
+      {viewedReviewTarget && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15,23,42,0.6)',
+            backdropFilter: 'blur(4px)',
+            display: 'grid',
+            placeItems: 'center',
+            zIndex: 80,
+            padding: 16,
+          }}
+          onClick={() => {
+            setViewedReviewTarget(null);
+            if (reviewBookingIdParam) navigate('my-bookings');
+          }}
+        >
+          <div className="card" style={{ maxWidth: 440, width: '100%', padding: 24 }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>Your Submitted Review</h3>
+              <span className="pill green">Submitted</span>
+            </div>
+            <div style={{ background: 'var(--surface-soft)', border: '1px solid var(--border)', borderRadius: 12, padding: '10px 12px', marginBottom: 12, fontSize: 12.5 }}>
+              <div style={{ fontWeight: 800 }}>
+                {viewedReviewTarget.outbound?.operatorName || viewedReviewTarget.operatorName || 'SafarGo Partner'}
+                {viewedReviewTarget.outbound?.busNumber ? ` • ${viewedReviewTarget.outbound.busNumber}` : ''}
+              </div>
+              <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                {viewedReviewTarget.outbound?.origin || viewedReviewTarget.origin} → {viewedReviewTarget.outbound?.destination || viewedReviewTarget.destination}
+              </div>
+              <div style={{ color: 'var(--text-muted)', marginTop: 2 }}>
+                PNR: <strong>{viewedReviewTarget.pnr}</strong>
+              </div>
+            </div>
+            <div style={{ fontSize: 18, fontWeight: 800, color: '#d97706', marginBottom: 8 }}>
+              {'★'.repeat(Math.max(1, Math.min(5, Number(viewedReviewTarget.review?.rating ?? viewedReviewTarget.reviewRating ?? 5))))}
+              {'☆'.repeat(5 - Math.max(1, Math.min(5, Number(viewedReviewTarget.review?.rating ?? viewedReviewTarget.reviewRating ?? 5))))}
+              <span style={{ fontSize: 13, color: 'var(--text-muted)', marginLeft: 8 }}>
+                {viewedReviewTarget.review?.rating ?? viewedReviewTarget.reviewRating ?? 5}/5 Overall
+              </span>
+            </div>
+            <p style={{ fontSize: 13.5, color: 'var(--text)', background: '#f8fafc', padding: 12, borderRadius: 10, border: '1px solid var(--border)' }}>
+              {viewedReviewTarget.review?.comment || viewedReviewTarget.reviewComment || 'You have already rated this completed journey. Thank you for helping SafarGo keep service standards high!'}
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14 }}>
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  setViewedReviewTarget(null);
+                  if (reviewBookingIdParam) navigate('my-bookings');
+                }}
+              >
+                Done
               </button>
             </div>
           </div>

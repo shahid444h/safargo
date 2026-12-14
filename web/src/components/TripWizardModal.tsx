@@ -903,7 +903,7 @@ export const TripWizardModal: React.FC<Props> = ({
                 {mapPickMode && mapPreviewPoints.length > 0 && (
                   <div style={{ marginTop: 8 }}>
                     <div className="muted" style={{ fontSize: 11, marginBottom: 4 }}>
-                      Click anywhere on the map to fill stop lat/lng coordinates:
+                      Click anywhere on the map to pin this stop location:
                     </div>
                     <RouteMapPreview
                       points={mapPreviewPoints}

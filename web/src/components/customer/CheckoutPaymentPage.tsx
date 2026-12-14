@@ -224,7 +224,7 @@ export const CheckoutPaymentPage: React.FC = () => {
       updateDraft({ paymentOrder: res.order });
       navigate('payment');
     } catch (e: any) {
-      setPaymentError(e?.message || 'Could not initialize backend payment order.');
+      setPaymentError(e?.message || 'Unable to start payment. Please try again.');
     } finally {
       setCreatingOrder(false);
     }
@@ -250,7 +250,7 @@ export const CheckoutPaymentPage: React.FC = () => {
         await refreshCustomerData();
         showToast(
           res.duplicateCallback
-            ? `Idempotent check: booking ${res.booking.pnr} already verified without duplicate charge.`
+            ? `Payment already verified for booking ${res.booking.pnr} with no duplicate charge.`
             : `Payment verified! Booking ${res.booking.pnr} confirmed.`
         );
         navigate('confirmation');
@@ -288,8 +288,8 @@ export const CheckoutPaymentPage: React.FC = () => {
           </h2>
           <p style={{ margin: '2px 0 0', fontSize: 13, color: 'var(--text-muted)' }}>
             {isPaymentStep
-              ? 'Backend HMAC-signed payment order verification & idempotent settlement'
-              : 'Review itemized fares, taxes, coupons & create secure backend payment order'}
+              ? 'Complete secure payment verification for your trip'
+              : 'Review itemized fares, taxes, and discounts before paying'}
           </p>
         </div>
       </div>
@@ -517,11 +517,11 @@ export const CheckoutPaymentPage: React.FC = () => {
                   {formatPrice(draft.paymentOrder.amount, currencyCode)} ({draft.paymentOrder.paymentMethod.toUpperCase()})
                 </div>
                 <div style={{ fontSize: 11.5, color: 'var(--text-muted)', wordBreak: 'break-all' }}>
-                  <strong>Backend HMAC Signature:</strong> {draft.paymentOrder.signature}
+                  <strong>Payment Security:</strong> Encrypted &amp; Verified
                 </div>
                 {lastVerifyResult?.duplicateCallback && (
                   <div style={{ color: '#0f766e', fontWeight: 700 }}>
-                    Idempotent Callback Replay Protected: duplicate settlement skipped safely.
+                    Duplicate payment protection active: booking already confirmed.
                   </div>
                 )}
               </div>
@@ -535,7 +535,7 @@ export const CheckoutPaymentPage: React.FC = () => {
                 >
                   <CheckCircle2 size={18} />
                   {verifying
-                    ? 'Verifying Signature with Backend...'
+                    ? 'Confirming Payment...'
                     : `Authorize & Pay ${formatPrice(draft.paymentOrder.amount, currencyCode)} Now`}
                 </button>
 

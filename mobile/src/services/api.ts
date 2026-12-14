@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
+import { ErrorContextType, toFriendlyErrorMessage } from '../utils/errors';
 import {
   Booking,
   LoyaltyAccount,
@@ -115,7 +116,10 @@ export function setApiAuthToken(token: string | null): void {
   currentAuthToken = token;
 }
 
-async function request<T>(path: string, options?: RequestInit): Promise<T> {
+async function request<T>(
+  path: string,
+  options?: RequestInit & { errorContext?: ErrorContextType }
+): Promise<T> {
   await ensureReachableApiBase();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -124,25 +128,67 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (currentAuthToken) {
     headers.Authorization = `Bearer ${currentAuthToken}`;
   }
-  const res = await fetch(`${activeApiBase}${path}`, {
-    ...options,
-    headers,
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    const err = new Error(data.error || `Request failed (${res.status})`) as Error & {
-      status?: number;
-      code?: string;
-      phone?: string;
-      email?: string;
-    };
-    err.status = res.status;
-    err.code = data.code;
-    err.phone = data.phone;
-    err.email = data.email;
-    throw err;
+  const ctrl = new AbortController();
+  const timeoutId = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    const res = await fetch(`${activeApiBase}${path}`, {
+      ...options,
+      headers,
+      signal: options?.signal ?? ctrl.signal,
+    });
+    const rawText = await res.text();
+    let data: any = {};
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = {};
+      }
+    }
+    if (!res.ok) {
+      const friendly = toFriendlyErrorMessage(
+        data?.error || '',
+        options?.errorContext ||
+          (path.includes('/payments')
+            ? 'payment'
+            : path.includes('/bookings')
+              ? 'booking'
+              : path.includes('/tracking')
+                ? 'gps'
+                : path.includes('/auth')
+                  ? 'auth'
+                  : 'general'),
+        res.status,
+        data?.code
+      );
+      const err = new Error(friendly) as Error & {
+        status?: number;
+        code?: string;
+        phone?: string;
+        email?: string;
+      };
+      err.status = res.status;
+      err.code = data?.code;
+      err.phone = data?.phone;
+      err.email = data?.email;
+      throw err;
+    }
+    return data as T;
+  } catch (err: any) {
+    if (err?.status !== undefined) throw err;
+    const context: ErrorContextType =
+      options?.errorContext ||
+      (path.includes('/payments')
+        ? 'payment'
+        : path.includes('/bookings')
+          ? 'booking'
+          : path.includes('/tracking')
+            ? 'gps'
+            : 'general');
+    throw new Error(toFriendlyErrorMessage(err, context));
+  } finally {
+    clearTimeout(timeoutId);
   }
-  return data as T;
 }
 
 export const safargoApi = {

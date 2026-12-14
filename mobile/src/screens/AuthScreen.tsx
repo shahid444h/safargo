@@ -930,7 +930,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
               ]}
             />
             <Text style={styles.statusStripTxt}>
-              {backendConnected ? 'Connected to SafarGo India Gateway' : `Offline · ${apiBaseUrl}`}
+              {backendConnected ? 'Connected • Instant Booking Active' : 'Connection Unavailable • Check Internet'}
             </Text>
           </View>
 

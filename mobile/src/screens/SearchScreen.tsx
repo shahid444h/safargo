@@ -19,6 +19,7 @@ import { LanguageModal } from '../components/LanguageModal';
 import { NotificationsModal } from '../components/NotificationsModal';
 import { QrTicketModal } from '../components/QrTicketModal';
 import { SeatMapModal } from '../components/SeatMapModal';
+import { SkeletonLoader } from '../components/SkeletonLoader';
 import { useApp } from '../context/AppContext';
 import { safargoApi } from '../services/api';
 import { triggerLocalPush } from '../services/notifications';
@@ -643,7 +644,7 @@ export const SearchScreen: React.FC = () => {
               ]}
             />
             <Text style={styles.syncText}>
-              {backendConnected ? t.liveSynced : `Offline (${apiBaseUrl})`}
+              {backendConnected ? t.liveSynced : 'Service Temporarily Unavailable'}
             </Text>
             {!authRole ? (
               <TouchableOpacity
@@ -677,7 +678,7 @@ export const SearchScreen: React.FC = () => {
         {!backendConnected && (
           <View style={styles.errorBanner}>
             <Text style={styles.errorText}>
-              Backend not reachable at {apiBaseUrl}. Run `npm run dev` in `backend/` ({backendError}).
+              {backendError || 'Unable to connect right now. Please check your internet connection and tap Retry.'}
             </Text>
             <TouchableOpacity onPress={() => { refreshSync(); fetchBuses(); }}>
               <Text style={styles.retryLink}>Retry</Text>
@@ -1121,11 +1122,7 @@ export const SearchScreen: React.FC = () => {
           </ScrollView>
 
           {loading ? (
-            <ActivityIndicator
-              size="large"
-              color={COLORS.primary}
-              style={{ marginVertical: 28 }}
-            />
+            <SkeletonLoader count={3} style={{ marginVertical: 14 }} />
           ) : searchError ? (
             <View style={styles.emptyCard}>
               <Ionicons name="alert-circle-outline" size={34} color={COLORS.danger} />

@@ -479,7 +479,7 @@ export const LiveBusMap: React.FC<Props> = ({
           />
           <Text style={styles.hudText}>
             {bus.gpsSource === 'live_device'
-              ? `REAL BUS GPS${latencyMs !== null ? ` • ${latencyMs}ms` : ''}`
+              ? 'LIVE TRACKING'
               : wsConnected
                 ? 'LOCATION UNAVAILABLE'
                 : 'SYNCING...'}
@@ -590,8 +590,8 @@ export const LiveBusMap: React.FC<Props> = ({
             <Ionicons name="bus" size={32} color="#0F766E" />
             <Text style={styles.webText}>
               {bus.gpsSource === 'live_device'
-                ? `🚌 ${bus.busNumber} at ${bus.lat.toFixed(5)}°, ${bus.lng.toFixed(5)}°`
-                : `🚌 ${bus.busNumber} • Driver GPS not available (trip not started)`}
+                ? `🚌 ${bus.busNumber} • Live Location Active`
+                : `🚌 ${bus.busNumber} • Location Pending Departure`}
             </Text>
           </View>
         ) : (

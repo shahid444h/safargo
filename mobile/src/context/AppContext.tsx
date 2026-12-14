@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
 import React, {
   createContext,
   useCallback,
@@ -15,7 +16,12 @@ import {
   TRANSLATIONS,
 } from '../i18n/translations';
 import { getApiBaseUrl, safargoApi, setApiAuthToken } from '../services/api';
-import { initPushNotifications, triggerLocalPush } from '../services/notifications';
+import {
+  initPushNotifications,
+  SafarGoNotificationPayload,
+  triggerLocalPush,
+} from '../services/notifications';
+import { toFriendlyErrorMessage } from '../utils/errors';
 import {
   Booking,
   LiveBusTelemetry,
@@ -30,6 +36,7 @@ import {
 } from '../types';
 
 const AUTH_STORAGE_KEY = 'safargo_customer_auth_v1';
+const PENDING_NOTIF_INTENT_KEY = 'safargo_pending_notif_intent_v1';
 
 interface AppContextValue {
   sessionId: string;
@@ -226,6 +233,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   >('welcome');
   const [pendingBookingFlow, setPendingBookingFlow] =
     useState<PendingBookingFlow | null>(null);
+  const pendingIntentRef = useRef<SafarGoNotificationPayload | null>(null);
 
   const openAuthPrompt = useCallback(
     (mode: 'welcome' | 'login' | 'register' | 'email_verify' = 'login') => {
@@ -368,7 +376,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             if (!seenNotifIdsRef.current.has(n.id)) {
               seenNotifIdsRef.current.add(n.id);
               if (!n.read) {
-                triggerLocalPush(n.title, n.body, 1);
+                triggerLocalPush(n.title, n.body, 1, {
+                  type: n.type,
+                  notificationId: n.id,
+                  bookingId: n.metadata?.bookingId,
+                  scheduleId: n.metadata?.scheduleId,
+                  origin: n.metadata?.origin,
+                  destination: n.metadata?.destination,
+                  date: n.metadata?.date,
+                });
               }
             }
           }
@@ -398,7 +414,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         return;
       }
       setBackendConnected(false);
-      setBackendError(apiErr.message || 'Cannot reach SafarGo API');
+      setBackendError(toFriendlyErrorMessage(apiErr, 'general', apiErr.status, apiErr.code));
     }
   }, [sessionId, authRole, authToken]);
 
@@ -607,6 +623,95 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     return () => clearInterval(timer);
   }, [refreshSync]);
 
+  // Execute or queue deep-link notification navigation (supports closed, background, open, other page, logged out, and already reviewed states)
+  const dispatchNotificationIntent = useCallback(
+    (payload: SafarGoNotificationPayload | null | undefined, currentRole: 'passenger' | 'operator' | null) => {
+      if (!payload) return;
+      if (payload.notificationId && currentRole === 'passenger') {
+        safargoApi.markNotificationRead(payload.notificationId).catch(() => {});
+      }
+
+      if (payload.type === 'trip_completed' && payload.bookingId) {
+        if (currentRole !== 'passenger') {
+          pendingIntentRef.current = payload;
+          AsyncStorage.setItem(PENDING_NOTIF_INTENT_KEY, JSON.stringify(payload)).catch(() => {});
+          openAuthPrompt('login');
+          return;
+        }
+        pendingIntentRef.current = null;
+        AsyncStorage.removeItem(PENDING_NOTIF_INTENT_KEY).catch(() => {});
+        openReviewForBooking(payload.bookingId);
+        return;
+      }
+
+      if (payload.type === 'trip_live' && payload.scheduleId) {
+        if (currentRole !== 'passenger') {
+          pendingIntentRef.current = payload;
+          AsyncStorage.setItem(PENDING_NOTIF_INTENT_KEY, JSON.stringify(payload)).catch(() => {});
+          openAuthPrompt('login');
+          return;
+        }
+        pendingIntentRef.current = null;
+        AsyncStorage.removeItem(PENDING_NOTIF_INTENT_KEY).catch(() => {});
+        openLiveTracking(payload.scheduleId);
+        return;
+      }
+
+      if (payload.destination) {
+        pendingIntentRef.current = null;
+        AsyncStorage.removeItem(PENDING_NOTIF_INTENT_KEY).catch(() => {});
+        openExploreWithRoute(payload.origin, payload.destination, payload.date);
+      }
+    },
+    [openAuthPrompt, openExploreWithRoute, openLiveTracking, openReviewForBooking]
+  );
+
+  // Listen for notification taps from background / foreground and cold start from closed app
+  useEffect(() => {
+    Notifications.getLastNotificationResponseAsync()
+      .then((response) => {
+        const data = response?.notification?.request?.content?.data as
+          | SafarGoNotificationPayload
+          | undefined;
+        if (data && (data.type || data.destination)) {
+          pendingIntentRef.current = data;
+          AsyncStorage.setItem(PENDING_NOTIF_INTENT_KEY, JSON.stringify(data)).catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    AsyncStorage.getItem(PENDING_NOTIF_INTENT_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as SafarGoNotificationPayload;
+        if (parsed && (parsed.type || parsed.destination)) {
+          pendingIntentRef.current = parsed;
+        }
+      })
+      .catch(() => {});
+
+    const sub = Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response?.notification?.request?.content?.data as
+        | SafarGoNotificationPayload
+        | undefined;
+      if (data && (data.type || data.destination)) {
+        dispatchNotificationIntent(data, authRole);
+      }
+    });
+    return () => sub.remove();
+  }, [authRole, dispatchNotificationIntent]);
+
+  // Resume pending notification navigation immediately once user signs in & bookings sync
+  useEffect(() => {
+    if (authRole === 'passenger' && authToken && pendingIntentRef.current) {
+      const intent = pendingIntentRef.current;
+      if (intent.type === 'trip_completed' && bookings.length === 0) {
+        return;
+      }
+      dispatchNotificationIntent(intent, authRole);
+    }
+  }, [authRole, authToken, bookings.length, dispatchNotificationIntent]);
+
   // Abandoned-search background push notification (when user exits/backgrounds mid-search)
   // Deduped strictly per search session / route+date; never sends if user already booked or just started browsing
   useEffect(() => {
@@ -647,7 +752,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
             if (sidKey) sentSearchKeysRef.current.add(sidKey);
             sentSearchKeysRef.current.add(routeKey);
             if (res.notification && res.title && res.body) {
-              triggerLocalPush(res.title, res.body, 3);
+              triggerLocalPush(res.title, res.body, 3, {
+                type: 'abandoned_search',
+                notificationId: res.notification.id,
+                origin: search.origin,
+                destination: search.destination,
+                date: search.date,
+              });
             }
           })
           .catch(() => {

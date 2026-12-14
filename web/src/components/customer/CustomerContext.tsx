@@ -372,6 +372,19 @@ export const CustomerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
   }, [route, draft, navigate]);
 
+  // Preserve reviewBookingId deep link across logged-out auth flow
+  useEffect(() => {
+    const revId = params.get('reviewBookingId');
+    if (revId && !customerToken) {
+      try {
+        sessionStorage.setItem('safargo_pending_web_review_id', revId);
+      } catch {
+        // ignore
+      }
+      setAuthModalOpen(true);
+    }
+  }, [params, customerToken]);
+
   // Countdown tick for 5-min seat hold
   useEffect(() => {
     if (!draft.hold?.expiresAt) {
@@ -457,8 +470,17 @@ export const CustomerProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setAuthModalOpen(false);
       await refreshCustomerData();
       showToast(`Signed in as ${profile?.name || 'Passenger'}`);
+      try {
+        const pendingReviewId = sessionStorage.getItem('safargo_pending_web_review_id');
+        if (pendingReviewId) {
+          sessionStorage.removeItem('safargo_pending_web_review_id');
+          navigate('my-bookings', { reviewBookingId: pendingReviewId });
+        }
+      } catch {
+        // ignore
+      }
     },
-    [refreshCustomerData, showToast]
+    [refreshCustomerData, showToast, navigate]
   );
 
   const logoutCustomer = useCallback(() => {

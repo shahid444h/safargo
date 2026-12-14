@@ -586,7 +586,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
             ]}
           />
           <Text style={styles.wsText}>
-            {wsConnected ? `${latencyMs ?? 4}ms` : 'Connecting'}
+            {wsConnected ? 'Live' : 'Connecting'}
           </Text>
         </View>
       </View>
@@ -1286,7 +1286,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
             <View style={{ flexDirection: 'row', gap: 8 }}>
               <TextInput
                 style={[styles.qrScannerInput, { color: '#0F172A' }]}
-                placeholder="Or paste Ticket ID (SG-TK-...) / QR JSON"
+                placeholder="Enter Ticket ID (SG-TK-...)"
                 placeholderTextColor="#64748B"
                 value={qrInput}
                 onChangeText={setQrInput}
@@ -1728,9 +1728,9 @@ export const LiveTrackScreen: React.FC<Props> = ({
       ) : fleetError && !selectedBus ? (
         <View style={styles.emptyFleetCard}>
           <Ionicons name="cloud-offline-outline" size={38} color={COLORS.danger} />
-          <Text style={styles.emptyFleetTitle}>Backend Not Reachable</Text>
+          <Text style={styles.emptyFleetTitle}>Service Temporarily Unavailable</Text>
           <Text style={styles.emptyFleetSub}>
-            {fleetError} ({apiBaseUrl}). Start the SafarGo backend server on port 4000, then tap Retry.
+            {fleetError || 'We are having trouble connecting right now. Please try again shortly.'}
           </Text>
           <TouchableOpacity style={styles.refreshFleetBtn} onPress={loadFleet}>
             <Ionicons name="refresh" size={16} color="#FFFFFF" />
@@ -1897,7 +1897,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
                   </Text>
                   <Text style={styles.pickupBoxSub}>
                     {!pickupMetrics.isLiveGps || pickupMetrics.busToPickupMins === null
-                      ? 'Trip not started • Driver GPS off'
+                      ? 'Location unavailable until departure'
                       : pickupMetrics.busToPickupMins === 0
                         ? 'At pickup point now'
                         : `Arrives in ~${formatDuration(pickupMetrics.busToPickupMins)} (${formatTime(
@@ -1915,8 +1915,8 @@ export const LiveTrackScreen: React.FC<Props> = ({
               <View style={{ flex: 1 }}>
                 <Text style={styles.etaLabel}>
                   {selectedBus.gpsSource === 'live_device'
-                    ? 'LIVE OPERATOR GPS • ESTIMATED REMAINING'
-                    : 'TRIP NOT STARTED • DRIVER GPS OFF'}
+                    ? 'LIVE BUS LOCATION • ESTIMATED REMAINING'
+                    : 'TRIP SCHEDULED • LIVE LOCATION PENDING'}
                 </Text>
                 <Text style={styles.etaBig}>
                   {selectedBus.gpsSource === 'live_device' ? (
@@ -2060,7 +2060,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
                     : '-- km/h'}
                 </Text>
                 <Text style={styles.metricLbl}>
-                  {selectedBus.gpsSource === 'live_device' ? 'Bus Speed' : 'Driver GPS Off'}
+                  {selectedBus.gpsSource === 'live_device' ? 'Bus Speed' : 'Location Pending'}
                 </Text>
               </View>
               <View style={styles.metricBox}>
@@ -2068,12 +2068,12 @@ export const LiveTrackScreen: React.FC<Props> = ({
                 <Text style={styles.metricVal} numberOfLines={1}>
                   {selectedBus.gpsSource === 'live_device'
                     ? selectedBus.nextStop.split('(')[0].trim()
-                    : 'Not Started'}
+                    : 'Scheduled'}
                 </Text>
                 <Text style={styles.metricLbl}>
                   {selectedBus.gpsSource === 'live_device'
                     ? `Nearest Stop (${formatDuration(selectedBus.nextStopEtaMinutes)})`
-                    : 'Awaiting Live GPS'}
+                    : 'Awaiting Departure'}
                 </Text>
               </View>
               <View style={styles.metricBox}>
@@ -2085,7 +2085,7 @@ export const LiveTrackScreen: React.FC<Props> = ({
                 </Text>
                 <Text style={styles.metricLbl}>
                   {selectedBus.gpsSource === 'live_device'
-                    ? `Live Moved (Seq #${selectedBus.seq ?? 1})`
+                    ? 'Distance Traveled'
                     : 'Planned Route'}
                 </Text>
               </View>
@@ -2129,14 +2129,13 @@ export const LiveTrackScreen: React.FC<Props> = ({
                       {wp.label || `Stop ${idx + 1}`}
                     </Text>
                     <Text style={styles.stopCoords}>
-                      {wp.lat.toFixed(4)}° N, {wp.lng.toFixed(4)}° E •{' '}
                       {idx === 0
                         ? 'Pickup Terminal'
                         : idx === selectedBus.waypoints.length - 1
                           ? 'Final Drop Terminal'
                           : passed
                             ? 'Passed'
-                            : 'En-route'}
+                            : 'Scheduled Stop'}
                     </Text>
                   </View>
                 </View>

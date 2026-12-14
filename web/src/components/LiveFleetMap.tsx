@@ -15,7 +15,6 @@ export const LiveFleetMap: React.FC<Props> = ({
   const [buses, setBuses] = useState<LiveBusTelemetry[]>([]);
   const [selectedId, setSelectedId] = useState<string>(selectedScheduleId || '');
   const [wsConnected, setWsConnected] = useState(false);
-  const [latencyMs, setLatencyMs] = useState<number | null>(null);
   const [autoFollow, setAutoFollow] = useState(true);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -67,7 +66,7 @@ export const LiveFleetMap: React.FC<Props> = ({
         try {
           const msg = JSON.parse(String(ev.data));
           if (msg.type === 'pong' && msg.clientTs) {
-            setLatencyMs(Math.max(1, Date.now() - Number(msg.clientTs)));
+            // heartbeat acknowledged
           } else if (msg.type === 'fleet' && Array.isArray(msg.buses)) {
             const filtered = applyFilter(msg.buses);
             setBuses(filtered);
@@ -208,8 +207,8 @@ export const LiveFleetMap: React.FC<Props> = ({
     }
     busMarkerRef.current?.bindPopup(
       isLive
-        ? `<strong>${bus.busNumber}</strong> (${bus.operatorName})<br/>LIVE DEVICE GPS<br/>${bus.lat.toFixed(6)}, ${bus.lng.toFixed(6)} • ${bus.speedKmh} km/h • Moved ${Math.round(bus.totalMovedMeters ?? 0)}m`
-        : `<strong>${bus.busNumber}</strong> (${bus.operatorName})<br/>Driver GPS Off — Trip Not Started<br/>Scheduled Origin: ${bus.origin}`
+        ? `<strong>${bus.busNumber}</strong> (${bus.operatorName})<br/>LIVE TRACKING ACTIVE<br/>${bus.speedKmh} km/h • Moved ${Math.round(bus.totalMovedMeters ?? 0)}m`
+        : `<strong>${bus.busNumber}</strong> (${bus.operatorName})<br/>Location Pending — Trip Scheduled<br/>Scheduled Origin: ${bus.origin}`
     );
 
     const routeKey = `${bus.scheduleId}-${bus.gpsSource}`;
@@ -248,7 +247,7 @@ export const LiveFleetMap: React.FC<Props> = ({
     <div className="tracking-panel">
       <div className="tracking-header">
         <div>
-          <h3>Live Fleet Map (OpenStreetMap + WebSocket)</h3>
+          <h3>Live Fleet Tracking</h3>
           <p className="muted">
             {bus
               ? `${bus.operatorName} • ${bus.busNumber} (${bus.origin} → ${bus.destination})`
@@ -265,13 +264,13 @@ export const LiveFleetMap: React.FC<Props> = ({
               }}
             >
               {bus.gpsSource === 'live_device'
-                ? 'REAL DEVICE GPS'
-                : 'DRIVER GPS OFF • NOT STARTED'}
+                ? 'LIVE TRACKING'
+                : 'LOCATION PENDING'}
             </span>
           )}
           <div className="ws-pill">
             <span className={`dot ${wsConnected ? 'green' : 'amber'}`} />
-            {wsConnected ? `LIVE WS • ${latencyMs ?? 3}ms` : 'Reconnecting...'}
+            {wsConnected ? 'Live Updates Active' : 'Reconnecting...'}
           </div>
         </div>
       </div>
@@ -320,19 +319,19 @@ export const LiveFleetMap: React.FC<Props> = ({
         {bus && (
           <div className="telemetry-stats">
             <div className="stat-box">
-              <span className="stat-label">GPS Source</span>
+              <span className="stat-label">Location Status</span>
               <strong>
                 {bus.gpsSource === 'live_device'
-                  ? `Real Mobile/Device GPS${bus.accuracyMeters ? ` (±${bus.accuracyMeters}m)` : ''}`
-                  : 'Driver Location Not Available (Trip Not Started)'}
+                  ? `Active Fleet Tracking${bus.accuracyMeters ? ` (±${bus.accuracyMeters}m)` : ''}`
+                  : 'Waiting for Departure (Scheduled)'}
               </strong>
             </div>
             <div className="stat-box">
-              <span className="stat-label">Exact Coordinates</span>
+              <span className="stat-label">Route Position</span>
               <strong>
                 {bus.gpsSource === 'live_device'
-                  ? `${bus.lat.toFixed(6)}°, ${bus.lng.toFixed(6)}°`
-                  : 'Waiting for Operator GPS'}
+                  ? `${bus.lat.toFixed(4)}°, ${bus.lng.toFixed(4)}°`
+                  : 'Waiting for Trip Start'}
               </strong>
             </div>
             <div className="stat-box">
@@ -347,11 +346,11 @@ export const LiveFleetMap: React.FC<Props> = ({
               </strong>
             </div>
             <div className="stat-box">
-              <span className="stat-label">Live Speed, Bearing &amp; Distance Moved</span>
+              <span className="stat-label">Speed &amp; Distance Covered</span>
               <strong>
                 {bus.gpsSource === 'live_device'
-                  ? `${bus.speedKmh} km/h • ${bus.headingDeg}° • ${Math.round(bus.totalMovedMeters ?? 0)} m moved (Seq #${bus.seq ?? 1})`
-                  : '-- km/h • Driver GPS Off'}
+                  ? `${bus.speedKmh} km/h • ${Math.round(bus.totalMovedMeters ?? 0)} m traveled`
+                  : '-- km/h • Awaiting Bus Location'}
               </strong>
             </div>
             <div className="stat-box">

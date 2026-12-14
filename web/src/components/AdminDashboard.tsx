@@ -441,7 +441,7 @@ export const AdminDashboard: React.FC = () => {
                 {navItems.find((n) => n.id === section)?.label}
               </h2>
               <span className="muted">
-                Separate Admin Workspace (/admin) — Operator KYC approvals, live fleet tracking &amp; reconciliation
+                Operations Control Tower — Partner Approvals, Fleet Monitoring &amp; Financial Settlements
               </span>
             </div>
           </div>
@@ -610,31 +610,120 @@ export const AdminDashboard: React.FC = () => {
                 )}
 
                 {report && (
-                  <div className="card" style={{ marginBottom: 16 }}>
-                    <h3 style={{ marginTop: 0 }}>
-                      Ecosystem &amp; Trip Lifecycle Breakdown ({report.totalTrips ?? 0} Trips • {report.activeOperators ?? 0} Ops • {passengers.length} Customers • {agents.length} Agencies)
-                    </h3>
-                    {report.lifecycleCounts && (
-                      <div className="chip-row" style={{ marginTop: 8 }}>
-                        {Object.entries(report.lifecycleCounts).map(([state, count]) => (
-                          <span key={state} className="pill">
-                            {state.toUpperCase()}: <strong>{String(count)}</strong>
-                          </span>
-                        ))}
+                  <div className="overview-split" style={{ marginBottom: 16 }}>
+                    <div className="card">
+                      <div className="toolbar-line" style={{ marginBottom: 10 }}>
+                        <div>
+                          <h3 style={{ margin: 0 }}>Daily Revenue Analytics</h3>
+                          <p className="muted">
+                            Real captured booking revenue across recent days ({bookings.length} total bookings • {passengers.length} passengers)
+                          </p>
+                        </div>
+                        <span className="pill teal">{report.totalTrips ?? 0} Scheduled Trips</span>
                       </div>
-                    )}
-                    {Array.isArray(report.dailyRevenue) && report.dailyRevenue.length > 0 && (
-                      <div style={{ marginTop: 14 }}>
-                        <strong style={{ fontSize: 12.5 }}>Daily Revenue Trend (Latest Days)</strong>
-                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
-                          {report.dailyRevenue.map((d: any) => (
-                            <span key={d.date} className="pill green">
-                              {d.date}: INR {d.amount}
-                            </span>
-                          ))}
+                      {Array.isArray(report.dailyRevenue) && report.dailyRevenue.length > 0 ? (
+                        (() => {
+                          const maxAmt = Math.max(
+                            1,
+                            ...report.dailyRevenue.map((d: any) => Number(d.amount) || 0)
+                          );
+                          return (
+                            <div className="analytics-bars">
+                              {report.dailyRevenue.slice(-7).map((d: any) => {
+                                const amt = Number(d.amount) || 0;
+                                const pct = Math.max(4, Math.round((amt / maxAmt) * 100));
+                                return (
+                                  <div key={d.date} className="analytics-bar-row">
+                                    <span style={{ fontWeight: 700, color: '#334155' }}>{d.date}</span>
+                                    <div className="analytics-bar-track">
+                                      <div className="analytics-bar-fill" style={{ width: `${pct}%` }} />
+                                    </div>
+                                    <strong style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+                                      INR {amt.toLocaleString()}
+                                    </strong>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()
+                      ) : (
+                        <div className="empty-box" style={{ marginTop: 10 }}>
+                          <div>
+                            <strong>No captured bookings in this window</strong>
+                            <p className="muted">
+                              Revenue bars appear automatically once passenger payments are confirmed.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="card">
+                      <div className="toolbar-line" style={{ marginBottom: 10 }}>
+                        <div>
+                          <h3 style={{ margin: 0 }}>Ecosystem &amp; Trip Lifecycle</h3>
+                          <p className="muted">
+                            {report.activeOperators ?? 0} Active Ops • {agents.length} Agencies • {(bookings || []).filter((b: any) => b.status === 'confirmed' || b.status === 'onboarded').length} Active Bookings
+                          </p>
                         </div>
                       </div>
-                    )}
+                      {report.lifecycleCounts && (
+                        <div className="analytics-bars" style={{ marginBottom: 14 }}>
+                          {(() => {
+                            const entries = Object.entries(report.lifecycleCounts);
+                            const maxC = Math.max(1, ...entries.map(([, c]) => Number(c) || 0));
+                            return entries.map(([state, count]) => {
+                              const n = Number(count) || 0;
+                              const pct = n > 0 ? Math.max(6, Math.round((n / maxC) * 100)) : 2;
+                              return (
+                                <div key={state} className="analytics-bar-row">
+                                  <span style={{ fontWeight: 700, textTransform: 'uppercase', fontSize: 11 }}>{state.replace(/_/g, ' ')}</span>
+                                  <div className="analytics-bar-track">
+                                    <div
+                                      className="analytics-bar-fill"
+                                      style={{
+                                        width: `${pct}%`,
+                                        background: state === 'in_progress' ? '#16a34a' : state === 'cancelled' ? '#ef4444' : '#0f766e',
+                                      }}
+                                    />
+                                  </div>
+                                  <strong style={{ textAlign: 'right' }}>{n} trips</strong>
+                                </div>
+                              );
+                            });
+                          })()}
+                        </div>
+                      )}
+                      <div className="quick-dispatch-grid">
+                        <button
+                          type="button"
+                          className="quick-dispatch-tile"
+                          onClick={() => setSection('operators')}
+                        >
+                          <div className="quick-dispatch-icon">
+                            <Users size={16} />
+                          </div>
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: 12.5 }}>Accounts &amp; KYC</div>
+                            <div className="muted" style={{ fontSize: 11 }}>{pendingOpsCount} pending approval</div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="quick-dispatch-tile"
+                          onClick={() => setSection('reconciliation')}
+                        >
+                          <div className="quick-dispatch-icon" style={{ background: '#fef3c7', color: '#92400e' }}>
+                            <Receipt size={16} />
+                          </div>
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: 12.5 }}>Refund Queue</div>
+                            <div className="muted" style={{ fontSize: 11 }}>{finOverview?.metrics?.totalRefundsPendingCount ?? 0} awaiting review</div>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
 

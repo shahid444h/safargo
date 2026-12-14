@@ -3318,9 +3318,11 @@ export function createApp(
     const status = (err as any).status || 500;
     const safeMsg =
       process.env.NODE_ENV === 'production' && status >= 500
-        ? 'Internal server error. Please try again with your Request ID.'
-        : err.message || 'Internal server error.';
-    return res.status(status).json({ error: safeMsg, requestId });
+        ? "We couldn't complete your request right now. Please try again shortly."
+        : status >= 500
+          ? "We couldn't complete your request right now. Please try again shortly."
+          : err.message || 'Something went wrong. Please try again.';
+    return res.status(status).json({ error: safeMsg, ref: requestId });
   });
 
   return app;

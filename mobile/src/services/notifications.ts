@@ -29,10 +29,21 @@ export async function initPushNotifications(): Promise<void> {
   }
 }
 
+export interface SafarGoNotificationPayload {
+  type?: string;
+  notificationId?: string;
+  bookingId?: string;
+  scheduleId?: string;
+  origin?: string;
+  destination?: string;
+  date?: string;
+}
+
 export async function triggerLocalPush(
   title: string,
   body: string,
-  delaySeconds = 1
+  delaySeconds = 1,
+  data?: SafarGoNotificationPayload
 ): Promise<void> {
   if (Platform.OS === 'web') return;
   try {
@@ -41,6 +52,7 @@ export async function triggerLocalPush(
         title,
         body,
         sound: true,
+        data: (data ?? {}) as Record<string, unknown>,
       },
       trigger:
         delaySeconds <= 1

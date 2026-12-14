@@ -934,8 +934,18 @@ export const SearchResultsPage: React.FC = () => {
               <div
                 key={k}
                 className="card"
-                style={{ height: 150, background: 'linear-gradient(90deg, #F1F5F9 25%, #E2E8F0 50%, #F1F5F9 75%)', opacity: 0.65 }}
-              />
+                style={{ padding: 20, display: 'grid', gap: 12 }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+                  <div className="skeleton-line" style={{ width: '38%', height: 18 }} />
+                  <div className="skeleton-line" style={{ width: 96, height: 24 }} />
+                </div>
+                <div className="skeleton-line" style={{ width: '72%', height: 13 }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+                  <div className="skeleton-line" style={{ width: '45%', height: 11 }} />
+                  <div className="skeleton-box" style={{ width: 120, height: 34 }} />
+                </div>
+              </div>
             ))
           ) : fetchError ? (
             <div className="card" style={{ textAlign: 'center', padding: 36 }}>

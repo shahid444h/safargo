@@ -175,7 +175,7 @@ export const ConfirmationPage: React.FC = () => {
             <h2 style={{ margin: 0, fontSize: 24 }}>Booking Confirmed!</h2>
           </div>
           <p style={{ margin: 0, opacity: 0.9, fontSize: 14 }}>
-            Your payment was verified on the backend and seat QR passes are ready for boarding.
+            Your payment is confirmed and your boarding passes are ready.
           </p>
         </div>
         <div style={{ textAlign: 'right' }}>

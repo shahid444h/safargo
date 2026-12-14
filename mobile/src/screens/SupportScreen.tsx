@@ -75,9 +75,8 @@ export const SupportScreen: React.FC = () => {
           <View>
             <Text style={styles.cardTitle}>{loyalty?.name || 'Passenger'}</Text>
             <Text style={styles.subText}>
-              {loyalty?.email} • {backendConnected ? 'API Connected' : 'API Offline'}
+              {loyalty?.email} • {backendConnected ? 'Verified Member' : 'Offline Mode'}
             </Text>
-            <Text style={styles.subText}>Endpoint: {apiBaseUrl}</Text>
           </View>
           <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
             <TouchableOpacity

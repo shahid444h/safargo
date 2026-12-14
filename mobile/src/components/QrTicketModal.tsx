@@ -1,6 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import { toFriendlyErrorMessage } from '../utils/errors';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -119,7 +120,7 @@ export const QrTicketModal: React.FC<Props> = ({ visible, booking, onClose }) =>
       if (Platform.OS === 'web') {
         const res = await fetch(pdfUrl);
         if (!res.ok) {
-          throw new Error(`Download failed (HTTP ${res.status})`);
+          throw new Error(toFriendlyErrorMessage(null, 'pdf', res.status));
         }
         const blob = await res.blob();
         const objectUrl = URL.createObjectURL(blob);

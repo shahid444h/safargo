@@ -1153,6 +1153,71 @@ export const OperatorDashboard: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                {/* Quick Dispatch & Live Operations Command Bar */}
+                <div className="quick-dispatch-grid">
+                  <button
+                    type="button"
+                    className="quick-dispatch-tile"
+                    onClick={() => setSection('live-trips')}
+                  >
+                    <div className="quick-dispatch-icon">
+                      <Navigation size={18} />
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: 13 }}>Start / Track Live Trips</div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        {liveTripsMonitor.length} live trip(s) in progress
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-dispatch-tile"
+                    onClick={() => setSection('bookings')}
+                  >
+                    <div className="quick-dispatch-icon" style={{ background: '#e0f2fe', color: '#0369a1' }}>
+                      <QrCode size={18} />
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: 13 }}>Passenger Check-in &amp; QR</div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        Scan passes &amp; open manifests
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-dispatch-tile"
+                    onClick={() => setSection('schedules')}
+                  >
+                    <div className="quick-dispatch-icon" style={{ background: '#fef3c7', color: '#92400e' }}>
+                      <Bus size={18} />
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: 13 }}>Manage Schedules &amp; Seats</div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        {schedules.length} total trips • {upcomingTrips.length} published
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="quick-dispatch-tile"
+                    onClick={() => setSection('settlements')}
+                  >
+                    <div className="quick-dispatch-icon" style={{ background: '#dcfce7', color: '#166534' }}>
+                      <DollarSign size={18} />
+                    </div>
+                    <div>
+                      <div style={{ fontWeight: 800, fontSize: 13 }}>Earnings &amp; Statements</div>
+                      <div className="muted" style={{ fontSize: 11.5 }}>
+                        Download PDF / CSV payout ledger
+                      </div>
+                    </div>
+                  </button>
+                </div>
+
                 {settlement && (
                   <div className="kpi-grid">
                     <div className="kpi card">
@@ -1436,9 +1501,9 @@ export const OperatorDashboard: React.FC = () => {
                                   }`}
                                 >
                                   {isLiveGps
-                                    ? 'GPS LIVE'
+                                    ? 'LIVE'
                                     : assignedTrip
-                                      ? 'DRIVER GPS OFF'
+                                      ? 'LOCATION PENDING'
                                       : 'IDLE'}
                                 </span>
                               </td>
@@ -3128,7 +3193,7 @@ export const OperatorDashboard: React.FC = () => {
                         />
                         <input
                           style={{ minWidth: 240, flex: 1 }}
-                          placeholder="Trip-Locked Scanner: Ticket ID (SG-TK-...) or QR JSON..."
+                          placeholder="Scan QR or enter Ticket ID (SG-TK-...)"
                           value={qrScanInput}
                           onChange={(e) => setQrScanInput(e.target.value)}
                         />

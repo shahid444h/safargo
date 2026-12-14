@@ -503,7 +503,7 @@ export const CustomerHomePage: React.FC = () => {
           <Sparkles size={22} color="#0F766E" />
           <h3 style={{ margin: '10px 0 6px' }}>{tr('atomicHoldsTitle')}</h3>
           <p className="muted">
-            Selected seats lock exclusively during checkout and verify via HMAC-signed idempotent payment processing.
+            Selected seats are reserved exclusively during checkout with encrypted payment verification.
           </p>
         </div>
         <div className="card">

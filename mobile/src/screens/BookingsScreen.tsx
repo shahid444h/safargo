@@ -44,6 +44,12 @@ export const BookingsScreen: React.FC = () => {
   const [tab, setTab] = useState<'upcoming' | 'completed' | 'cancelled'>('upcoming');
   const [qrBooking, setQrBooking] = useState<Booking | null>(null);
   const [reviewTarget, setReviewTarget] = useState<Booking | null>(null);
+  const [viewedReviewInfo, setViewedReviewInfo] = useState<{
+    booking: Booking;
+    rating: number;
+    comment: string;
+    operatorResponse?: string;
+  } | null>(null);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -115,12 +121,12 @@ export const BookingsScreen: React.FC = () => {
     const isCompleted = b.status === 'COMPLETED' || b.tripLifecycleState === 'completed';
     if (rev) {
       setTab('completed');
-      Alert.alert(
-        'Review Already Submitted',
-        `You rated ${b.outbound.operatorName} ${'★'.repeat(rev.rating)} (${rev.rating}/5)${
-          rev.comment ? `\n\n"${rev.comment}"` : ''
-        }`
-      );
+      setViewedReviewInfo({
+        booking: b,
+        rating: rev.rating,
+        comment: rev.comment || '',
+        operatorResponse: rev.operatorResponse,
+      });
     } else if (isCompleted) {
       setTab('completed');
       setRating(5);
@@ -128,8 +134,8 @@ export const BookingsScreen: React.FC = () => {
       setReviewTarget(b);
     } else {
       Alert.alert(
-        'Trip Not Completed Yet',
-        'Trip ratings become available once your operator marks this journey as Trip Completed.'
+        'Trip In Progress',
+        'You can rate and review this journey as soon as your trip is completed.'
       );
     }
     clearReviewBookingTarget();
@@ -534,17 +540,30 @@ export const BookingsScreen: React.FC = () => {
         <View style={styles.overlay}>
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
-              Rate {reviewTarget?.outbound.operatorName}
+              Rate Your Journey
             </Text>
-            <Text style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 4 }}>
-              Ratings ≤ 3★ or flagged issues are immediately sent to the operator &amp; monitored by SafarGo.
+            {reviewTarget && (
+              <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 11, marginTop: 8, borderWidth: 1, borderColor: '#E2E8F0', gap: 3 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                  {reviewTarget.outbound.operatorName} • {reviewTarget.outbound.busNumber}
+                </Text>
+                <Text style={{ fontSize: 12.5, color: '#334155', fontWeight: '600' }}>
+                  {reviewTarget.outbound.origin} → {reviewTarget.outbound.destination}
+                </Text>
+                <Text style={{ fontSize: 11.5, color: '#64748B' }}>
+                  {formatShortDate(reviewTarget.outbound.departureTime)} • PNR {reviewTarget.pnr} • Seats: {reviewTarget.outbound.seats.join(', ')}
+                </Text>
+              </View>
+            )}
+            <Text style={{ fontSize: 12, color: COLORS.textMuted, marginTop: 8 }}>
+              Share your experience to help fellow passengers and improve bus quality.
             </Text>
             <View style={styles.starsRow}>
               {[1, 2, 3, 4, 5].map((n) => (
                 <TouchableOpacity key={n} onPress={() => setRating(n)}>
                   <Ionicons
                     name={n <= rating ? 'star' : 'star-outline'}
-                    size={30}
+                    size={32}
                     color={COLORS.amber}
                   />
                 </TouchableOpacity>
@@ -553,7 +572,7 @@ export const BookingsScreen: React.FC = () => {
             <TextInput
               style={styles.textArea}
               multiline
-              placeholder="Comments (if any) — boarding, comfort, punctuality, AC..."
+              placeholder="Comments (optional) — boarding, comfort, punctuality, AC..."
               placeholderTextColor="#64748B"
               value={comment}
               onChangeText={setComment}
@@ -572,6 +591,59 @@ export const BookingsScreen: React.FC = () => {
                 <Text style={styles.qrBtnText}>Submit Review</Text>
               </TouchableOpacity>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Already Submitted Review Viewer Modal */}
+      <Modal visible={viewedReviewInfo !== null} transparent animationType="fade">
+        <View style={styles.overlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Your Submitted Review</Text>
+            {viewedReviewInfo && (
+              <View style={{ gap: 10, marginTop: 10 }}>
+                <View style={{ backgroundColor: '#F8FAFC', borderRadius: 12, padding: 11, borderWidth: 1, borderColor: '#E2E8F0', gap: 3 }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                    {viewedReviewInfo.booking.outbound.operatorName} • {viewedReviewInfo.booking.outbound.busNumber}
+                  </Text>
+                  <Text style={{ fontSize: 12.5, color: '#334155', fontWeight: '600' }}>
+                    {viewedReviewInfo.booking.outbound.origin} → {viewedReviewInfo.booking.outbound.destination}
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: '#64748B' }}>
+                    {formatShortDate(viewedReviewInfo.booking.outbound.departureTime)} • PNR {viewedReviewInfo.booking.pnr}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <Ionicons
+                      key={n}
+                      name={n <= viewedReviewInfo.rating ? 'star' : 'star-outline'}
+                      size={24}
+                      color={COLORS.amber}
+                    />
+                  ))}
+                  <Text style={{ marginLeft: 8, fontWeight: '800', color: '#0F172A' }}>
+                    {viewedReviewInfo.rating} / 5
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 13.5, color: '#334155', lineHeight: 19 }}>
+                  {viewedReviewInfo.comment ? `"${viewedReviewInfo.comment}"` : 'No written comment added.'}
+                </Text>
+                {viewedReviewInfo.operatorResponse && (
+                  <View style={{ backgroundColor: '#DCFCE7', padding: 10, borderRadius: 10 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#166534' }}>
+                      Operator Reply: &ldquo;{viewedReviewInfo.operatorResponse}&rdquo;
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+            <TouchableOpacity
+              style={[styles.qrBtn, { justifyContent: 'center', marginTop: 14 }]}
+              onPress={() => setViewedReviewInfo(null)}
+            >
+              <Text style={styles.qrBtnText}>Close</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
